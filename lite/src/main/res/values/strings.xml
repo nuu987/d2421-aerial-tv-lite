@@ -19,5 +19,6 @@
     <string name="lite_about_edition_label">Adapted Edition</string>
     <string name="lite_about_edition_value" translatable="false">Nebula Capsule II / D2421</string>
     <string name="lite_about_note">Version %1$s · Adapted for Nebula Capsule II / D2421 (offline-first build).</string>
+    <string name="lite_about_note_generic">v%1$s Offline Lite by nuu987</string>
     <string name="lite_phone_body">Scan the code, or open the address below in a computer\'s browser, to send photos and videos, change app icons and arrange apps. It must be on the same network as the TV.</string>
 </resources>

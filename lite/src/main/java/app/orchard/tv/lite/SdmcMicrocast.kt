@@ -91,6 +91,23 @@ object SdmcMicrocast {
         return info.serviceInfo?.exported == true
     }
 
+    internal fun isD2421Model(model: String?, device: String?, product: String?): Boolean {
+        val m = model.orEmpty()
+        val d = device.orEmpty()
+        val p = product.orEmpty()
+        return m.equals("D2421", ignoreCase = true) ||
+            m.contains("D2421", ignoreCase = true) ||
+            (d.equals("DM8261", ignoreCase = true) && p.contains("NEBULA", ignoreCase = true))
+    }
+
+    fun isD2421(context: Context): Boolean =
+        isD2421Model(android.os.Build.MODEL, android.os.Build.DEVICE, android.os.Build.PRODUCT) ||
+            hasWidgetProvider(context) ||
+            hasService(context)
+
+    internal fun versionLabel(version: String, d2421: Boolean): String =
+        if (d2421) "$version · Lite (Nebula Capsule II / D2421)" else "$version · Lite"
+
     fun parseWidgetTitle(title: String?): WidgetState? {
         val trimmed = title?.trim() ?: return null
         if (trimmed.isEmpty()) return null

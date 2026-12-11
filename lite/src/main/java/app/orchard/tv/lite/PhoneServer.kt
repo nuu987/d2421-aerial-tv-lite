@@ -216,7 +216,7 @@ class PhoneServer private constructor(private val context: Context, private val 
             .put("kids", onMain { kidsState() })
             .put("screensaverClock", LiteSettings.screensaverClock)
             .put("iconLibrary", iconLibOn)
-            .put("version", "${ControlCenter.version(context)} · Lite (Nebula Capsule II / D2421)")
+            .put("version", SdmcMicrocast.versionLabel(ControlCenter.version(context), SdmcMicrocast.isD2421(context)))
             .put("wallpapers", list)
             .put("apps", JSONArray().apply {
                 // By the name Home shows; [default] is the one a blank name goes back to.

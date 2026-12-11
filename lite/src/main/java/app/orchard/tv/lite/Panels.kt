@@ -633,14 +633,21 @@ class Personalize(
             settingRow(R.string.st_kids, string(R.string.st_kids_hint), listOf(kids))
         }
 
-        // About, last: adapted edition info for Nebula Capsule II / D2421, whether Lite is the TV's Home, and the version.
+        // About, last: show D2421 edition info only on Nebula Capsule II / D2421; otherwise generic offline Lite note.
+        val isD2421 = SdmcMicrocast.isD2421(context)
+        val aboutNote = context.getString(
+            if (isD2421) R.string.lite_about_note else R.string.lite_about_note_generic,
+            ControlCenter.version(context),
+        )
         col.add(section(R.string.lite_about_title), top = 22f)
-        group(context.getString(R.string.lite_about_note, ControlCenter.version(context))) {
+        group(aboutNote) {
             val home = ControlCenter.isHome(context)
             settingRow(if (home) R.string.cc_home_default else R.string.cc_home_not_default, null, emptyList(),
                 value = context.label("●", 14f, 500, if (home) Ui.GREEN else 0xFFFF9F0A.toInt()))
-            settingRow(R.string.lite_about_edition_label, null, emptyList(),
-                value = context.label(string(R.string.lite_about_edition_value), 13f, 500, Ui.SECONDARY))
+            if (isD2421) {
+                settingRow(R.string.lite_about_edition_label, null, emptyList(),
+                    value = context.label(string(R.string.lite_about_edition_value), 13f, 500, Ui.SECONDARY))
+            }
         }
     }
 
