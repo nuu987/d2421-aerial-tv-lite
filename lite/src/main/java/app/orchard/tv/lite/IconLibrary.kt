@@ -61,7 +61,7 @@ object IconLibrary {
 
     /** Fetches [c] now if it is not here, for a picture borrowed from another app. Off the main thread. */
     fun fetch(c: Choice): Boolean {
-        if (!::dir.isInitialized) return false
+        if (!LiteSettings.iconLibrary || !::dir.isInitialized) return false
         val file = File(dir, c.fileName)
         if (file.exists()) return true
         return runCatching {
@@ -138,7 +138,7 @@ object IconLibrary {
     /** Reads the index when due and fetches pictures for [installed] apps; true when a tile changed. */
     @Synchronized
     fun refresh(installed: Set<String>): Boolean {
-        if (!::dir.isInitialized) return false
+        if (!LiteSettings.iconLibrary || !::dir.isInitialized) return false
         val prefs = picks
         val now = System.currentTimeMillis()
         var changed = false

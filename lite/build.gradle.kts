@@ -19,8 +19,8 @@ android {
         // Android 4.0.
         minSdk = 14
         targetSdk = 34
-        versionCode = 50
-        versionName = "1.48"
+        versionCode = 51
+        versionName = "1.49"
     }
 
     // Signed with the same key as Aerial (see app/build.gradle.kts and docs/HANDOFF.md).
@@ -71,7 +71,6 @@ kotlin {
 // catalog, the Inter font and the Chinese city list (assets), the glyphs' path data, the hand-made
 // tile recipes and the city lookup (sources, moved into Lite's package).
 val copyAerials by tasks.registering(Copy::class) {
-    from(rootProject.file("app/src/main/assets/aerials.json"))
     from(rootProject.file("app/src/main/res/font/inter.ttf"))
     // Per-model corrections, read by DeviceProfile (MitvPanel and Brightness ask it).
     from(rootProject.file("app/src/main/assets/devices.json"))

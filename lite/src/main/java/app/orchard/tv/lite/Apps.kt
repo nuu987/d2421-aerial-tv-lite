@@ -202,7 +202,7 @@ object AppCatalog {
 
     /** Whether [pkg]'s tile shows the icon library's picture (when it has one). */
     fun usesLibrary(pkg: String): Boolean =
-        IconLibrary.uses(pkg) && (!drawnByAerial.containsKey(pkg) || IconLibrary.pick(pkg) == IconLibrary.Pick.Library)
+        LiteSettings.iconLibrary && IconLibrary.uses(pkg) && (!drawnByAerial.containsKey(pkg) || IconLibrary.pick(pkg) == IconLibrary.Pick.Library)
 
     private fun entry(
         pm: PackageManager, info: ActivityInfo, leanback: Boolean, byCategory: Map<String, SystemTile>, stockHome: Boolean,
@@ -210,7 +210,8 @@ object AppCatalog {
     ): AppEntry {
         val pkg = info.packageName
         // A picture chosen on the phone page changes the tile as much as an update does.
-        val stamp = runCatching { pm.getPackageInfo(pkg, 0).lastUpdateTime }.getOrDefault(0L) + IconLibrary.stamp(pkg) +
+        val libStamp = if (LiteSettings.iconLibrary) IconLibrary.stamp(pkg) else 0L
+        val stamp = runCatching { pm.getPackageInfo(pkg, 0).lastUpdateTime }.getOrDefault(0L) + libStamp +
             CustomIcons.stamp(pkg) + if (stockHome) 1 else 0
         val system = (info.applicationInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
         val ownTile = if (stockHome) SystemTile.Home else if (system) SYSTEM_TILES[pkg] ?: byCategory[pkg] else null
@@ -241,7 +242,7 @@ object AppCatalog {
         // Aerial's own tiles for firmware apps keep their look; any other app's ready-made picture
         // comes before what Aerial would draw from its banner or icon.
         val custom = CustomIcons.load(pkg)
-        val library = if (custom == null && (own == null || IconLibrary.pick(pkg) == IconLibrary.Pick.Library)) IconLibrary.load(pkg) else null
+        val library = if (LiteSettings.iconLibrary && custom == null && (own == null || IconLibrary.pick(pkg) == IconLibrary.Pick.Library)) IconLibrary.load(pkg) else null
         val recipe = TileRecipes.of(pkg, pm)
         val art = runCatching {
             when {

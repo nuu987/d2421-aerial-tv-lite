@@ -91,7 +91,6 @@ class PhoneServer private constructor(private val context: Context, private val 
                     json(state().put("saved", can))
                 }
                 path == "/api/state" -> json(state())
-                path == "/api/diagnostics" -> text(Response.Status.OK, diagnostics())
                 path.startsWith("/thumb/") -> thumb(java.net.URLDecoder.decode(path.removePrefix("/thumb/"), "UTF-8"))
                 post && path == "/api/wallpaper" -> {
                     val id = form(session)["id"].orEmpty()
@@ -109,7 +108,7 @@ class PhoneServer private constructor(private val context: Context, private val 
                     val on = f["on"] == "1"
                     val known = when (f["key"]) {
                         "screensaverClock" -> { onMain { LiteSettings.chooseScreensaverClock(on); ops.settingsChanged() }; true }
-                        "screensaverCaption" -> { onMain { LiteSettings.chooseScreensaverCaption(on); ops.settingsChanged() }; true }
+                        "iconLibrary" -> { onMain { LiteSettings.chooseIconLibrary(on); ops.iconsChanged(); ops.settingsChanged() }; true }
                         else -> false
                     }
                     json(state().put("saved", known))
@@ -163,6 +162,7 @@ class PhoneServer private constructor(private val context: Context, private val 
                     val from = f["from"]?.takeIf { it.isNotEmpty() && it != pkg }
                     val ok = installed(pkg) && pick != null && when {
                         pick != IconLibrary.Pick.Library -> true
+                        !LiteSettings.iconLibrary -> false
                         from != null -> choice != null && IconLibrary.catalog()[from].orEmpty().any { it.id == choice }
                         else -> IconLibrary.choices(pkg).any { choice == null || it.id == choice }
                     }
@@ -202,6 +202,7 @@ class PhoneServer private constructor(private val context: Context, private val 
         Wallpapers.items.forEach { w ->
             list.put(JSONObject().put("id", w.id).put("kind", w.kind.name.lowercase()).put("title", w.title).put("caption", w.caption ?: ""))
         }
+        val iconLibOn = LiteSettings.iconLibrary
         return JSONObject()
             .put("selected", Wallpapers.selectedId)
             .put("rotatePhotos", Wallpapers.ROTATE_PHOTOS)
@@ -214,22 +215,24 @@ class PhoneServer private constructor(private val context: Context, private val 
             .put("focusStyle", LiteSettings.focusStyle.key)
             .put("kids", onMain { kidsState() })
             .put("screensaverClock", LiteSettings.screensaverClock)
-            .put("screensaverCaption", LiteSettings.screensaverCaption)
+            .put("iconLibrary", iconLibOn)
+            .put("version", "${ControlCenter.version(context)} · Lite (Nebula Capsule II / D2421)")
             .put("wallpapers", list)
             .put("apps", JSONArray().apply {
                 // By the name Home shows; [default] is the one a blank name goes back to.
                 loaded().sortedBy { it.label }.forEach { a ->
                     val own = AppNames.of(a.key)
+                    val hasLib = iconLibOn && IconLibrary.has(a.key)
                     val icon = when {
                         CustomIcons.has(a.key) -> "custom"
-                        IconLibrary.has(a.key) && AppCatalog.usesLibrary(a.key) -> "library"
+                        hasLib && AppCatalog.usesLibrary(a.key) -> "library"
                         else -> "own"
                     }
                     put(JSONObject().put("key", a.key).put("label", a.label).put("default", if (own != null) appLabel(a.key) ?: a.label else a.label)
                         .put("name", own ?: "")
-                        .put("custom", CustomIcons.has(a.key)).put("library", IconLibrary.has(a.key)).put("icon", icon)
-                        .put("choices", libraryChoices(a.key, icon == "library"))
-                        .put("stamp", CustomIcons.stamp(a.key) + IconLibrary.stamp(a.key) + icon.hashCode()))
+                        .put("custom", CustomIcons.has(a.key)).put("library", hasLib).put("icon", icon)
+                        .put("choices", if (iconLibOn) libraryChoices(a.key, icon == "library") else JSONArray())
+                        .put("stamp", CustomIcons.stamp(a.key) + (if (iconLibOn) IconLibrary.stamp(a.key) else 0L) + icon.hashCode()))
                 }
             })
             .put("layout", layoutState())
@@ -253,7 +256,7 @@ class PhoneServer private constructor(private val context: Context, private val 
     private fun layoutState(): JSONObject = onMain {
         fun tile(e: AppEntry) = JSONObject().put("key", e.key).put("label", e.label)
             .put("kind", if (e.folder != null) "folder" else "app")
-            .put("stamp", if (e.folder != null) e.tile.hashCode().toLong() else CustomIcons.stamp(e.key) + IconLibrary.stamp(e.key))
+            .put("stamp", if (e.folder != null) e.tile.hashCode().toLong() else CustomIcons.stamp(e.key) + if (LiteSettings.iconLibrary) IconLibrary.stamp(e.key) else 0L)
             .apply { e.folder?.let { put("id", it.id) } }
         val folders = JSONObject()
         ops.folderApps().forEach { (id, apps) -> folders.put(id, JSONArray().apply { apps.forEach { put(tile(it)) } }) }
@@ -302,18 +305,14 @@ class PhoneServer private constructor(private val context: Context, private val 
         // A pick or an upload replies before Home's asynchronous reload: drawn from the saved
         // picture or the pick, so the phone does not cache the old tile under the new URL.
         val isApp = app.folder == null
-        val library = isApp && !own && IconLibrary.has(key)
+        val hasLibrary = isApp && !own && IconLibrary.has(key)
         val picked = if (own || !isApp) null
-            else CustomIcons.load(key) ?: if (library && AppCatalog.usesLibrary(key)) IconLibrary.load(key) else null
-        val owned = if (picked == null && isApp && (own || library)) ops.ownArt(app) else null
+            else CustomIcons.load(key) ?: if (LiteSettings.iconLibrary && hasLibrary && AppCatalog.usesLibrary(key)) IconLibrary.load(key) else null
+        val owned = if (picked == null && isApp && (own || hasLibrary)) ops.ownArt(app) else null
         val art = picked ?: owned ?: app.tile
-        // Flattened onto black: the cut corners would turn black in a JPEG anyway.
-        val flat = Bitmap.createBitmap(art.width, art.height, Bitmap.Config.RGB_565)
-        try {
-            android.graphics.Canvas(flat).apply { drawColor(Color.BLACK); drawBitmap(art, 0f, 0f, null) }
-            return jpeg(flat, 85)
+        return try {
+            png(art)
         } finally {
-            flat.recycle()
             if (picked != null && picked !== app.tile) picked.recycle()
             if (owned != null && owned !== app.tile) owned.recycle()
         }
@@ -336,17 +335,21 @@ class PhoneServer private constructor(private val context: Context, private val 
     }
 
     /** The whole icon library for the phone page's picker (#1486), as the full app. */
-    private fun libraryCatalog(): JSONObject = JSONObject()
-        .put("base", IconLibrary.PICTURES)
-        .put("apps", JSONArray().apply {
-            IconLibrary.catalog().toSortedMap().forEach { (pkg, choices) ->
-                put(JSONObject().put("app", pkg).put("name", IconLibrary.names.optJSONObject(pkg)).put("choices", JSONArray().apply {
-                    choices.forEach { put(JSONObject().put("id", it.id).put("p", it.path)) }
-                }))
-            }
-        })
+    private fun libraryCatalog(): JSONObject {
+        if (!LiteSettings.iconLibrary) return JSONObject().put("base", "").put("apps", JSONArray())
+        return JSONObject()
+            .put("base", IconLibrary.PICTURES)
+            .put("apps", JSONArray().apply {
+                IconLibrary.catalog().toSortedMap().forEach { (pkg, choices) ->
+                    put(JSONObject().put("app", pkg).put("name", IconLibrary.names.optJSONObject(pkg)).put("choices", JSONArray().apply {
+                        choices.forEach { put(JSONObject().put("id", it.id).put("p", it.path)) }
+                    }))
+                }
+            })
+    }
 
     private fun libraryPicture(pkg: String, choice: String?): Response {
+        if (!LiteSettings.iconLibrary) return text(Response.Status.NOT_FOUND, "")
         val f = IconLibrary.file(pkg, choice) ?: return text(Response.Status.NOT_FOUND, "")
         val type = if (f.name.endsWith(".png")) "image/png" else "image/jpeg"
         return newFixedLengthResponse(Response.Status.OK, type, f.inputStream(), f.length()).apply { addHeader("Cache-Control", "max-age=600") }
@@ -374,6 +377,15 @@ class PhoneServer private constructor(private val context: Context, private val 
         bmp.compress(Bitmap.CompressFormat.JPEG, quality, out)
         val bytes = out.toByteArray()
         return newFixedLengthResponse(Response.Status.OK, "image/jpeg", ByteArrayInputStream(bytes), bytes.size.toLong()).apply {
+            addHeader("Cache-Control", "max-age=600")
+        }
+    }
+
+    private fun png(bmp: Bitmap): Response {
+        val out = ByteArrayOutputStream()
+        bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+        val bytes = out.toByteArray()
+        return newFixedLengthResponse(Response.Status.OK, "image/png", ByteArrayInputStream(bytes), bytes.size.toLong()).apply {
             addHeader("Cache-Control", "max-age=600")
         }
     }
@@ -410,16 +422,6 @@ class PhoneServer private constructor(private val context: Context, private val 
         val saved = ScreensaverVideos.receive(context, session.inputStream, length, name) != null
         // A refused or broken film leaves unread bytes behind; do not read them as the next request.
         return json(state().put("saved", saved)).apply { if (!saved) closeConnection(true) }
-    }
-
-    private fun diagnostics(): String = buildString {
-        appendLine("Aerial Lite ${runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull()}")
-        appendLine("Device      ${Build.MANUFACTURER} ${Build.MODEL} (${Build.DEVICE}), Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})")
-        appendLine("Screen      ${Ui.screenW}x${Ui.screenH}")
-        appendLine("Output      ${OutputDevice.describe(context)}")
-        appendLine("Wallpaper   ${Wallpapers.selectedId}  screensaver=${Wallpapers.screensaver.key}  after=${LiteSettings.screensaverMinutes}")
-        appendLine("Settings    focus=${LiteSettings.focusStyle.key} one_row=${LiteSettings.oneRowHome} columns=${LiteSettings.homeColumns} peek=${LiteSettings.peekNextRow} plate=${LiteSettings.homePlate} names=${LiteSettings.showAllNames} effects=${LiteSettings.effects.key} boot_app=${LiteSettings.bootApp}")
-        appendLine("Apps        ${loaded().size}")
     }
 
     // NanoHTTPD writes the whole body to the cache before we see it; keep a stray upload from filling the TV.

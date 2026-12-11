@@ -294,6 +294,7 @@ open class Sheet(context: Context, protected val close: () -> Unit) : FrameLayou
     /** The content that scrolls, and the height it scrolls within; null for a sheet that fits. */
     var scroller: View? = null
     var viewport = 0
+    private var scrollTarget = 0f
     /** Called when the focused control changes, for notes that follow focus. */
     var onFocusMoved: (Control) -> Unit = {}
 
@@ -414,19 +415,43 @@ open class Sheet(context: Context, protected val close: () -> Unit) : FrameLayou
         var top = 0f
         var v: View? = f
         while (v != null && v !== content) { top += v.top; v = v.parent as? View }
-        // Room below for the note under a group of rows, which follows the focus. On the last row,
-        // down to the content's end: what follows it takes no focus (Personalize's About, #1606).
-        val bottom = if (r == rows.lastIndex) maxOf(top + f.height + Ui.px(38f), content.height.toFloat())
-            else top + f.height + Ui.px(38f)
-        val margin = Ui.px(16f)
-        val shift = content.translationY
-        val to = when {
-            top + shift < margin -> -(top - margin)
-            bottom + shift > viewport - margin -> -(bottom - viewport + margin)
-            else -> shift
-        }.coerceAtMost(0f)
-        if (to != shift) {
+        // Room below for the note under a group of rows, which follows the focus. On the first row,
+        // return to the top so non-focusable headers (Personalize's title) stay visible; on the
+        // last row, scroll to the content's end for trailing non-focusable sections (About, #1606).
+        val to = computeScrollTarget(
+            row = r,
+            lastRow = rows.lastIndex,
+            top = top,
+            bottom = top + f.height + Ui.px(38f),
+            contentHeight = content.height.toFloat(),
+            viewport = viewport.toFloat(),
+            margin = Ui.px(16f),
+            currentShift = scrollTarget,
+        )
+        if (to != scrollTarget || (!isHardwareAccelerated && content.translationY != to)) {
+            scrollTarget = to
             if (isHardwareAccelerated) content.animate().translationY(to).setDuration(200).start() else content.translationY = to
+        }
+    }
+
+    companion object {
+        internal fun computeScrollTarget(
+            row: Int,
+            lastRow: Int,
+            top: Float,
+            bottom: Float,
+            contentHeight: Float,
+            viewport: Float,
+            margin: Float,
+            currentShift: Float,
+        ): Float {
+            if (row == 0) return 0f
+            val effectiveBottom = if (row == lastRow) maxOf(bottom, contentHeight) else bottom
+            return when {
+                top + currentShift < margin -> -(top - margin)
+                effectiveBottom + currentShift > viewport - margin -> -(effectiveBottom - viewport + margin)
+                else -> currentShift
+            }.coerceAtMost(0f)
         }
     }
 }

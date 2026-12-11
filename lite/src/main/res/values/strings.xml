@@ -13,4 +13,11 @@
     <string name="rename_hint">Leave blank to reset</string>
     <string name="rename_cancel">Cancel</string>
     <string name="rename_ok">OK</string>
+    <string name="st_icon_library">Online Icon Library</string>
+    <string name="st_icon_library_hint">Download ready-made 16:9 app icons from the online library. Off by default for offline use.</string>
+    <string name="lite_about_title">About Aerial Lite</string>
+    <string name="lite_about_edition_label">Adapted Edition</string>
+    <string name="lite_about_edition_value" translatable="false">Nebula Capsule II / D2421</string>
+    <string name="lite_about_note">Version %1$s · Adapted for Nebula Capsule II / D2421 (offline-first build).</string>
+    <string name="lite_phone_body">Scan the code, or open the address below in a computer\'s browser, to send photos and videos, change app icons and arrange apps. It must be on the same network as the TV.</string>
 </resources>

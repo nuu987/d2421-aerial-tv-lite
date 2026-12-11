@@ -433,6 +433,7 @@ class Personalize(
     private val hiddenCount: Int,
     private val onWallpaper: (String) -> Unit,
     private val onLayout: () -> Unit,
+    private val onIconLibrary: () -> Unit = {},
     private val onHidden: () -> Unit,
     private val onHomeLock: (Boolean) -> Unit,
     private val onSaverNow: () -> Unit,
@@ -548,6 +549,8 @@ class Personalize(
                 LiteSettings.showAllNames) { LiteSettings.chooseShowAllNames(it); onLayout() }
             choices(R.string.st_name_size, string(R.string.st_name_size_hint), SCALE_CHOICES,
                 LiteSettings.appNameScale) { LiteSettings.chooseAppNameScale(it); onLayout() }
+            choices(R.string.st_icon_library, string(R.string.st_icon_library_hint), listOf(false to R.string.st_off, true to R.string.st_on),
+                LiteSettings.iconLibrary) { LiteSettings.chooseIconLibrary(it); onIconLibrary() }
             val hidden = Chip(context, if (hiddenCount == 0) string(R.string.st_hidden_none) else context.getString(R.string.st_hidden_count, hiddenCount), { false }, Glyph.ChevronRight)
                 .apply { action = onHidden }
             settingRow(R.string.st_hidden_apps, string(R.string.st_hidden_apps_hint), listOf(hidden))
@@ -593,7 +596,6 @@ class Personalize(
         val mode = Wallpapers.screensaver
         group {
             val kinds = listOf(
-                ScreensaverMode.Aerial to R.string.ss_aerial,
                 ScreensaverMode.Photos to R.string.ss_photos,
                 ScreensaverMode.Clock to R.string.ss_clock,
                 ScreensaverMode.Videos to R.string.ss_videos,
@@ -610,10 +612,8 @@ class Personalize(
             settingRow(R.string.ss_kind, kindHint(mode), chips + start)
             chips.forEachIndexed { i, chip -> hints[chip] = kindHint(kinds[i].first) to cardNoteView!! }
             // The clock screensaver is its clock, and the others show none.
-            if (mode == ScreensaverMode.Aerial || mode == ScreensaverMode.Photos) choices(R.string.ss_show_time, string(R.string.ss_show_time_hint),
+            if (mode == ScreensaverMode.Photos) choices(R.string.ss_show_time, string(R.string.ss_show_time_hint),
                 listOf(true to R.string.st_on, false to R.string.st_off), LiteSettings.screensaverClock) { LiteSettings.chooseScreensaverClock(it) }
-            if (mode == ScreensaverMode.Aerial || mode == ScreensaverMode.Photos) choices(R.string.ss_show_caption, string(R.string.ss_show_caption_hint),
-                listOf(true to R.string.st_on, false to R.string.st_off), LiteSettings.screensaverCaption) { LiteSettings.chooseScreensaverCaption(it) }
             choices(R.string.ss_delay, null, LiteSettings.screensaverChoices.map { it to if (it == LiteSettings.NEVER) string(R.string.ss_never) else context.getString(R.string.ss_minutes, it) },
                 LiteSettings.screensaverMinutes) { LiteSettings.chooseScreensaverMinutes(it) }
             choices(R.string.ss_back, string(R.string.ss_back_choice_hint), listOf(true to R.string.ss_back_on, false to R.string.ss_back_off),
@@ -633,12 +633,14 @@ class Personalize(
             settingRow(R.string.st_kids, string(R.string.st_kids_hint), listOf(kids))
         }
 
-        // About, last, as the full app (#1606): whether Lite is the TV's Home, and the version.
-        col.add(section(R.string.cc_about), top = 22f)
-        group(context.getString(R.string.cc_about_version, ControlCenter.version(context)) + " · Lite") {
+        // About, last: adapted edition info for Nebula Capsule II / D2421, whether Lite is the TV's Home, and the version.
+        col.add(section(R.string.lite_about_title), top = 22f)
+        group(context.getString(R.string.lite_about_note, ControlCenter.version(context))) {
             val home = ControlCenter.isHome(context)
             settingRow(if (home) R.string.cc_home_default else R.string.cc_home_not_default, null, emptyList(),
                 value = context.label("●", 14f, 500, if (home) Ui.GREEN else 0xFFFF9F0A.toInt()))
+            settingRow(R.string.lite_about_edition_label, null, emptyList(),
+                value = context.label(string(R.string.lite_about_edition_value), 13f, 500, Ui.SECONDARY))
         }
     }
 
@@ -812,7 +814,7 @@ class Personalize(
         phoneBody.apply {
             setTextColor(Ui.WHITE); textPx(11f); typeface = Ui.font(500); gravity = Gravity.CENTER_HORIZONTAL
             includeFontPadding = false; setLineSpacing(Ui.px(2f), 1f)
-            text = string(R.string.wp_phone_body)
+            text = string(R.string.lite_phone_body)
         }
         box.addView(phoneBody, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = Ui.pxi(4f) })
         phoneUrl.apply { setTextColor(Ui.SECONDARY); textPx(11f); typeface = Ui.font(500); gravity = Gravity.CENTER_HORIZONTAL; setSingleLine() }

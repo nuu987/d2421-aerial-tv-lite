@@ -16,10 +16,10 @@ class Wallpaper(val id: String, val kind: WallpaperKind, val title: String, val 
 
 /** The full app's screensaver kinds that Lite has (no system screensaver: Lite is no DreamService). */
 enum class ScreensaverMode(val key: String) {
-    Aerial("aerial"), Photos("photos"), Clock("clock"), Videos("videos");
+    Photos("photos"), Clock("clock"), Videos("videos");
 
     companion object {
-        fun of(key: String?) = entries.firstOrNull { it.key == key } ?: Aerial
+        fun of(key: String?) = entries.firstOrNull { it.key == key } ?: Photos
     }
 }
 
@@ -68,6 +68,10 @@ object Wallpapers {
         }
         chosenScreensaver = when (val key = prefs.getString("screensaver", null)) {
             null, FOLLOW -> null
+            "aerial" -> {
+                prefs.edit().remove("screensaver").apply()
+                null
+            }
             else -> ScreensaverMode.of(key)
         }
         rebuildList()

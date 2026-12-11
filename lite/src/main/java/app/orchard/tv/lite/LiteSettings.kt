@@ -75,6 +75,7 @@ object LiteSettings {
     /** As chosen; every name in Elders mode. */
     val showAllNames: Boolean get() = chosenAllNames || (Kids.active && Kids.kind == KidsKind.Elders)
     var appNameScale = UiScale.Default; private set
+    @Volatile var iconLibrary = false; private set
     var clockRight = false; private set
     var largeClock = false; private set
     var clockHours = ClockHours.System; private set
@@ -86,7 +87,6 @@ object LiteSettings {
     const val DAY_MINUTES = 1440
     val PHOTO_MINUTES = listOf(DAY_MINUTES, 60, 15, 5, 1)
     var screensaverClock = true; private set
-    var screensaverCaption = true; private set
     var backStartsScreensaver = true; private set
     var uiSounds = UiSounds.Tv; private set
     var effects = Effects.Auto; private set
@@ -114,6 +114,7 @@ object LiteSettings {
         homePlate = prefs.getBoolean("home_plate", true)
         chosenAllNames = prefs.getBoolean("show_all_names", false)
         appNameScale = UiScale.of(prefs.getString("app_name_scale", null))
+        iconLibrary = prefs.getBoolean("icon_library", false)
         clockRight = prefs.getBoolean("clock_right", false)
         largeClock = prefs.getBoolean("large_clock", false)
         clockHours = ClockHours.of(prefs.getString("clock_hours", null))
@@ -121,7 +122,6 @@ object LiteSettings {
         homeLocked = prefs.getBoolean("home_locked", false)
         photoMinutes = prefs.getInt("photo_minutes", DAY_MINUTES).takeIf { it in PHOTO_MINUTES } ?: DAY_MINUTES
         screensaverClock = prefs.getBoolean("screensaver_clock", true)
-        screensaverCaption = prefs.getBoolean("screensaver_caption", true)
         backStartsScreensaver = prefs.getBoolean("back_starts_screensaver", true)
         // As the full app: the TV's own sounds where its key sound switch is on, else Aerial's.
         uiSounds = UiSounds.of(prefs.getString("ui_sounds_kind", null)) ?: if (
@@ -144,6 +144,7 @@ object LiteSettings {
     fun chooseHomePlate(v: Boolean) { homePlate = v; put { putBoolean("home_plate", v) } }
     fun chooseShowAllNames(v: Boolean) { chosenAllNames = v; put { putBoolean("show_all_names", v) } }
     fun chooseAppNameScale(v: UiScale) { appNameScale = v; put { putString("app_name_scale", v.key) } }
+    fun chooseIconLibrary(v: Boolean) { iconLibrary = v; put { putBoolean("icon_library", v) } }
     fun chooseClockRight(v: Boolean) { clockRight = v; put { putBoolean("clock_right", v) } }
     fun chooseLargeClock(v: Boolean) { largeClock = v; put { putBoolean("large_clock", v) } }
     fun choosePhotoMinutes(v: Int) { if (v in PHOTO_MINUTES) { photoMinutes = v; put { putInt("photo_minutes", v) } } }
@@ -151,7 +152,6 @@ object LiteSettings {
     fun chooseClockHours(v: ClockHours) { clockHours = v; put { putString("clock_hours", v.key) } }
     fun chooseStatusBarScale(v: UiScale) { statusBarScale = v; put { putString("status_bar_scale", v.key) } }
     fun chooseScreensaverClock(v: Boolean) { screensaverClock = v; put { putBoolean("screensaver_clock", v) } }
-    fun chooseScreensaverCaption(v: Boolean) { screensaverCaption = v; put { putBoolean("screensaver_caption", v) } }
     fun chooseBackStartsScreensaver(v: Boolean) { backStartsScreensaver = v; put { putBoolean("back_starts_screensaver", v) } }
     fun chooseUiSounds(v: UiSounds) { uiSounds = v; put { putString("ui_sounds_kind", v.key) } }
     fun chooseEffects(v: Effects) { effects = v; put { putString("effects", v.key) } }

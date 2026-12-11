@@ -66,4 +66,26 @@ class UiScaleAndRenameTest {
         assertEquals(safe2x, topRowY + pitch1x - scroll1x2x, 0.01f)
         assert(topRowY - scroll1x2x < 0f)
     }
+
+    @Test
+    fun sheetScrollTargetReturnsToTopOnFirstRow() {
+        val viewport = 348f
+        val margin = 16f
+        val contentHeight = 1400f
+
+        // Returning to row 0 from a shallow scroll (where top + currentShift >= margin) still snaps to 0f.
+        assertEquals(0f, Sheet.computeScrollTarget(0, 10, 95f, 227f, contentHeight, viewport, margin, -50f), 0.001f)
+        // Returning to row 0 from a deep scroll also snaps to 0f so the header title stays unclipped.
+        assertEquals(0f, Sheet.computeScrollTarget(0, 10, 95f, 227f, contentHeight, viewport, margin, -400f), 0.001f)
+
+        // Middle row inside viewport keeps currentShift.
+        assertEquals(-100f, Sheet.computeScrollTarget(3, 10, 180f, 260f, contentHeight, viewport, margin, -100f), 0.001f)
+        // Middle row extending below viewport scrolls down just enough.
+        assertEquals(-(400f - viewport + margin), Sheet.computeScrollTarget(4, 10, 320f, 400f, contentHeight, viewport, margin, 0f), 0.001f)
+        // Middle row above viewport scrolls up to respect top margin.
+        assertEquals(-(180f - margin), Sheet.computeScrollTarget(2, 10, 180f, 260f, contentHeight, viewport, margin, -300f), 0.001f)
+
+        // Last row scrolls to contentHeight so trailing non-focusable About section is visible.
+        assertEquals(-(contentHeight - viewport + margin), Sheet.computeScrollTarget(10, 10, 1200f, 1280f, contentHeight, viewport, margin, -600f), 0.001f)
+    }
 }

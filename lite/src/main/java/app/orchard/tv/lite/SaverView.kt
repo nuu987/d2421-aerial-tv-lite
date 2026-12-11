@@ -11,15 +11,12 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import android.text.TextUtils
 import android.util.Log
 import android.view.Gravity
 import android.view.View
 import android.widget.FrameLayout
 import android.widget.ImageView
-import android.widget.TextView
 import android.widget.VideoView
-import app.orchard.tv.lite.Ui.textPx
 import kotlin.random.Random
 
 /**
@@ -41,22 +38,18 @@ import kotlin.random.Random
  *
  * The time and the place name show over the films and photos when Personalize says so.
  */
-class SaverView(context: Context, mode: ScreensaverMode, private val proxy: FilmProxy, private val wallpaper: Bitmap?) : FrameLayout(context) {
+class SaverView(context: Context, mode: ScreensaverMode, private val wallpaper: Bitmap?) : FrameLayout(context) {
     private val handler = Handler(Looper.getMainLooper())
     private val time = context.label("", 33.8f, 600, 0xEBFFFFFF.toInt(), spacingEm = 0.05f)
-    private val caption = TextView(context)
     private val shade = Shade(context)
     private var video: VideoView? = null
-    private var films: List<Film> = emptyList()
+    private var films: List<String> = emptyList()
     private var next = 0
     private var failures = 0
     private var clockOnly = mode == ScreensaverMode.Clock
     private var clock: ClockView? = null
-    /** Films from the phone page, played from a file rather than through the proxy. */
-    private val local = mode == ScreensaverMode.Videos
     private val photos = mode == ScreensaverMode.Photos
-    private val showTime = LiteSettings.screensaverClock && (mode == ScreensaverMode.Aerial || photos)
-    private val showCaption = LiteSettings.screensaverCaption
+    private val showTime = LiteSettings.screensaverClock && photos
 
     private val pictures = Wallpapers.saverPictures()
     private val frames = arrayOfNulls<ImageView>(2)
@@ -90,22 +83,8 @@ class SaverView(context: Context, mode: ScreensaverMode, private val proxy: Film
         setBackgroundColor(0xFF000000.toInt())
         keepScreenOn = true
         time.setShadowLayer(Ui.px(4f), 0f, 0f, 0x66000000)
-        caption.apply {
-            setTextColor(0xEBFFFFFF.toInt())
-            textPx(19f)
-            typeface = Ui.font(600, 32f)
-            if (Build.VERSION.SDK_INT >= 21) letterSpacing = -0.01f
-            maxLines = 2
-            ellipsize = TextUtils.TruncateAt.END
-            maxWidth = Ui.pxi(620f)
-            includeFontPadding = false
-            setShadowLayer(Ui.px(4f), 0f, 0f, 0x66000000)
-        }
-        when (mode) {
-            ScreensaverMode.Aerial -> films = Aerials.load(context).shuffled()
-            // The owner's own films carry no caption, as in the full app.
-            ScreensaverMode.Videos -> films = ScreensaverVideos.all(context).shuffled().map { Film(it.file.toURI().toString(), null) }
-            else -> Unit
+        if (mode == ScreensaverMode.Videos) {
+            films = ScreensaverVideos.all(context).shuffled().map { it.file.toURI().toString() }
         }
         if (!clockOnly && !photos && films.isEmpty()) clockOnly = true
         when {
@@ -120,7 +99,7 @@ class SaverView(context: Context, mode: ScreensaverMode, private val proxy: Film
         clockOnly = true
         video?.let { it.stopPlayback(); removeView(it) }
         video = null
-        removeView(shade); removeView(caption); removeView(time)
+        removeView(shade); removeView(time)
         // The wallpaper's light under the clock, at 75% over black.
         if (wallpaper != null) addView(ImageView(context).apply {
             setImageBitmap(wallpaper)
@@ -173,26 +152,23 @@ class SaverView(context: Context, mode: ScreensaverMode, private val proxy: Film
         play()
     }
 
-    /** The shade, the time (when chosen) and the caption over the pictures. */
+    /** The shade and the time (when chosen) over the pictures. */
     private fun addWords() {
-        // Both words turned off in Personalize: nothing to read, so no shade either.
-        if (showTime || showCaption) addView(shade, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
-        if (showTime) addView(time, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START).apply {
-            topMargin = Ui.pxi(40f); leftMargin = Ui.pxi(56f)
-        })
-        if (showCaption) addView(caption, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.START).apply {
-            leftMargin = Ui.pxi(56f); bottomMargin = Ui.pxi(44f)
-        })
+        if (showTime) {
+            addView(shade, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+            addView(time, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START).apply {
+                topMargin = Ui.pxi(40f); leftMargin = Ui.pxi(56f)
+            })
+        }
     }
 
     private fun play() {
         val v = video ?: return
-        val film = films[next % films.size]
+        val uri = films[next % films.size]
         next++
-        setCaption(film.caption ?: "")
         handler.removeCallbacks(stalled)
         handler.postDelayed(stalled, STALL_MS)
-        v.setVideoURI(Uri.parse(if (local) film.url else proxy.local(film.url)))
+        v.setVideoURI(Uri.parse(uri))
     }
 
     // ---- photos ----
@@ -222,7 +198,6 @@ class SaverView(context: Context, mode: ScreensaverMode, private val proxy: Film
                 val f = frames[front] ?: return@post
                 (f.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap?.takeIf { it !== wallpaper }?.recycle()
                 f.setImageBitmap(b)
-                setCaption("")
                 val smooth = LiteSettings.full(isHardwareAccelerated)
                 // Over the last picture, under the words.
                 removeView(f)
@@ -249,26 +224,12 @@ class SaverView(context: Context, mode: ScreensaverMode, private val proxy: Film
         }
     }
 
-    /** One name after the other, as the full app's: the old fades out, then the new fades in. */
-    private fun setCaption(text: String) {
-        if (!caption.isHardwareAccelerated || caption.text.isNullOrEmpty()) { caption.text = text; return }
-        caption.animate().alpha(0f).setDuration(400).setListener(object : android.animation.AnimatorListenerAdapter() {
-            override fun onAnimationEnd(animation: android.animation.Animator) {
-                caption.animate().setListener(null)
-                caption.text = text
-                caption.animate().alpha(1f).setStartDelay(0).setDuration(600).start()
-            }
-        }).start()
-    }
-
     /** The full app's saverDrift: up to 24 across and 14 down, eased over six seconds. */
     private fun drift() {
         val dx = Ui.px(24f * (Random.nextFloat() * 2 - 1))
         val dy = Ui.px(14f * (Random.nextFloat() * 2 - 1))
-        for ((v, sign) in listOf(time to 1f, caption to -1f)) {
-            if (v.isHardwareAccelerated) v.animate().translationX(dx).translationY(sign * dy).setDuration(6000).start()
-            else { v.translationX = dx; v.translationY = sign * dy }
-        }
+        if (time.isHardwareAccelerated) time.animate().translationX(dx).translationY(dy).setDuration(6000).start()
+        else { time.translationX = dx; time.translationY = dy }
     }
 
     private fun fail() {
@@ -286,17 +247,14 @@ class SaverView(context: Context, mode: ScreensaverMode, private val proxy: Film
         for (f in frames) f?.animate()?.cancel()
     }
 
-    /** Just enough shade under the words to read them over bright sky or snow. */
+    /** Just enough shade under the clock to read it over bright sky or snow. */
     private class Shade(context: Context) : View(context) {
         private val top = Paint()
-        private val bottom = Paint()
         override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
             top.shader = LinearGradient(0f, 0f, 0f, h * 0.18f, 0x4D000000, 0, Shader.TileMode.CLAMP)
-            bottom.shader = LinearGradient(0f, h * 0.7f, 0f, h.toFloat(), 0, 0x73000000, Shader.TileMode.CLAMP)
         }
         override fun onDraw(canvas: Canvas) {
             canvas.drawRect(0f, 0f, width.toFloat(), height * 0.18f, top)
-            canvas.drawRect(0f, height * 0.7f, width.toFloat(), height.toFloat(), bottom)
         }
     }
 

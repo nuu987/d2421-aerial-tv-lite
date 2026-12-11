@@ -52,7 +52,6 @@ class HomeActivity : Activity(), HomeView.Host {
     private val folderTiles = HashMap<String, Pair<String, Bitmap>>()
     private val work = Executors.newSingleThreadExecutor()
     private val handler = Handler(Looper.getMainLooper())
-    private val proxy by lazy { FilmProxy(applicationContext) }
     private var resumed = false
     /** The key whose press woke the screensaver: its repeats and release are not for Home. */
     private var swallow = -1
@@ -144,7 +143,6 @@ class HomeActivity : Activity(), HomeView.Host {
         if (SdmcMicrocast.hasService(this)) SdmcMicrocast.unbind(this)
         unregisterReceiver(clockSet)
         hideSaver()
-        proxy.stop()
         PhoneServer.stop()
         work.shutdown()
         handler.removeCallbacksAndMessages(null)
@@ -307,7 +305,7 @@ class HomeActivity : Activity(), HomeView.Host {
             }
             AppCatalog.prune(this, first.mapTo(HashSet()) { it.key })
             // The icon library's pictures, once Home is up; new ones redraw those tiles.
-            if (runCatching { IconLibrary.refresh(AppCatalog.installed) }.getOrDefault(false)) handler.post(reload)
+            if (LiteSettings.iconLibrary && runCatching { IconLibrary.refresh(AppCatalog.installed) }.getOrDefault(false)) handler.post(reload)
         }
     }
 
@@ -671,6 +669,7 @@ class HomeActivity : Activity(), HomeView.Host {
                 handler.postDelayed(bake, 500)
             },
             onLayout = { home.applySettings(); refaceIfResized() },
+            onIconLibrary = { folderTiles.clear(); loadApps() },
             onHidden = { whenUnlocked(::openHidden) },
             // Locking needs nothing; unlocking, the PIN where one is set.
             onHomeLock = { on ->
@@ -873,7 +872,7 @@ class HomeActivity : Activity(), HomeView.Host {
         Kids.rearm()
         if (Kids.active && Kids.lock != null) return
         closeAll()
-        val s = SaverView(this, Wallpapers.screensaver, proxy, wallpaperPicture)
+        val s = SaverView(this, Wallpapers.screensaver, wallpaperPicture)
         saver = s
         root.addView(s)
         // Home underneath would be drawn for nothing: hide it and the wallpaper.
@@ -985,7 +984,7 @@ class HomeActivity : Activity(), HomeView.Host {
         override fun ungroup(id: String) { layout.ungroup(id); folderTiles.remove(id); arrange() }
         override fun renameFolder(id: String, name: String) { layout.renameFolder(id, name); arrange() }
         override fun rename(key: String, name: String?) { AppNames.rename(key, name); arrange() }
-        override fun iconsChanged() = reload.run()
+        override fun iconsChanged() { folderTiles.clear(); reload.run() }
         override fun wallpaperChanged(rebake: Boolean) {
             Wallpapers.rebuildList()
             if (rebake) loadBackdrop()
