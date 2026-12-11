@@ -1,4 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
     <string name="app_name" translatable="false">Aerial Lite</string>
+    <string name="st_name_size">App Name Size</string>
+    <string name="st_name_size_hint">Adjust the text size of app names on Home and in folders.</string>
+    <string name="st_status_bar_size">Status Bar Size</string>
+    <string name="st_status_bar_size_hint">Adjust the size of the top-right status bar and small clock. The large clock keeps its size.</string>
+    <string name="st_scale_default">Default</string>
+    <string name="st_scale_12" translatable="false">1.2×</string>
+    <string name="st_scale_15" translatable="false">1.5×</string>
+    <string name="st_scale_20" translatable="false">2×</string>
+    <string name="menu_rename_app">Rename</string>
+    <string name="rename_hint">Leave blank to reset</string>
+    <string name="rename_cancel">Cancel</string>
+    <string name="rename_ok">OK</string>
 </resources>

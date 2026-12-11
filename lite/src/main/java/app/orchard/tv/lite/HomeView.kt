@@ -3,9 +3,14 @@ package app.orchard.tv.lite
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.LinearGradient
 import android.graphics.Paint
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
 import android.graphics.Rect
 import android.graphics.RectF
+import android.graphics.Shader
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.text.TextUtils
@@ -17,6 +22,7 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import app.orchard.tv.lite.Ui.textPx
+import kotlin.math.roundToInt
 
 /**
  * Home, laid out as the full app's HomeScreen and its GridMetrics, with every layout choice in
@@ -76,6 +82,19 @@ class HomeView(context: Context, private val host: Host) : FrameLayout(context) 
         canvas.restoreToCount(saved)
     }
 
+    override fun drawChild(canvas: Canvas, child: View, drawingTime: Long): Boolean {
+        if (child === layer && (grid || layer.translationY < -1f)) {
+            val saved = canvas.save()
+            canvas.clipRect(0, Ui.pxi(safeTop - 4f), width, height)
+            return try {
+                super.drawChild(canvas, child, drawingTime)
+            } finally {
+                canvas.restoreToCount(saved)
+            }
+        }
+        return super.drawChild(canvas, child, drawingTime)
+    }
+
     /** The top-row tile Up left for the pill, to go back to; -1 for none. */
     private var pillFrom = -1
 
@@ -103,7 +122,10 @@ class HomeView(context: Context, private val host: Host) : FrameLayout(context) 
     /** The large clock's top: up beside the pill when two rows would not fit under it. */
     private var clockY = CLOCK_Y
     /** As the full app's: the row above clears the status pill, which four a row would reach at 37%. */
-    private val restY get() = maxOf(canvasH * 0.37f, 72f + PITCH)
+    private val safeTop get() = maxOf(72f, 28f + STATUS_PILL_H + 10f)
+    private val restY get() = maxOf(canvasH * 0.37f, safeTop + PITCH)
+    private var gridScroll = 0f
+    private var marqueeEnabled = true
 
     var apps: List<AppEntry> = emptyList()
         private set
@@ -143,14 +165,17 @@ class HomeView(context: Context, private val host: Host) : FrameLayout(context) 
      * focus style. Cheap enough to call after any of them changes.
      */
     fun applySettings() {
+        val barScale = LiteSettings.statusBarScale.factor
+        pill.scale = barScale
         clock.large = LiteSettings.largeClock
         clock.alignEnd = LiteSettings.clockRight
+        clock.smallScale = if (LiteSettings.largeClock) 1.0f else barScale
         clock.refresh()
         (clock.parent as? android.view.ViewGroup)?.removeView(clock)
         if (!LiteSettings.largeClock && LiteSettings.clockRight) {
             // Just left of the pill, level with it.
             topRight.addView(clock, 0, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                rightMargin = Ui.pxi(14f)
+                rightMargin = Ui.pxi(14f * barScale)
             })
         } else {
             addView(clock, 1, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.TOP or if (LiteSettings.clockRight) Gravity.END else Gravity.START).apply {
@@ -167,7 +192,18 @@ class HomeView(context: Context, private val host: Host) : FrameLayout(context) 
         val tileW = Ui.pxi(TILE_W + 2 * TILE_EXT)
         if (tiles.firstOrNull()?.layoutParams?.width.let { it != null && it != tileW }) {
             for (t in tiles) t.layoutParams = t.layoutParams.apply { width = tileW; height = Ui.pxi(TILE_H + 2 * TILE_EXT) }
-            for (n in names) n.layoutParams = n.layoutParams.apply { width = Ui.pxi(TILE_W + 36f) }
+        }
+        val nameW = Ui.pxi(NAME_W)
+        val nameH = Ui.pxi(NAME_H)
+        for (n in names) {
+            styleNameView(n)
+            val lp = n.layoutParams
+            if (lp.width != nameW || lp.height != nameH) {
+                lp.width = nameW
+                lp.height = nameH
+                n.layoutParams = lp
+            }
+            n.requestLayout()
         }
         val rows = (apps.size + COLS - 1) / COLS
         // Tall enough to hold every row: Home scrolls the layer up by translation, and a click lands
@@ -187,8 +223,9 @@ class HomeView(context: Context, private val host: Host) : FrameLayout(context) 
         shelfSecond = if (hasPlate && !plateNames) TILE_H + SHELF_ROW_GAP else PITCH
         val twoRowFit = canvasH - (if (hasPlate) PLATE_MARGIN_BOTTOM + PLATE_PAD_V + firstGap else ROW_NAME_ROOM) - shelfSecond - TILE_H
         val platePad = if (hasPlate) PLATE_PAD_V else 0f
-        val newClockY = if (oneRow || !LiteSettings.largeClock) CLOCK_Y else
-            (twoRowFit - platePad - LARGE_CLOCK_H).coerceIn(if (LiteSettings.clockRight) CLOCK_Y else 28f, CLOCK_Y)
+        val baseClockY = if (LiteSettings.clockRight) LARGE_CLOCK_TOP else CLOCK_Y
+        val newClockY = if (oneRow || !LiteSettings.largeClock) baseClockY else
+            (twoRowFit - platePad - LARGE_CLOCK_H).coerceIn(if (LiteSettings.clockRight) baseClockY else 28f, baseClockY)
         topRowY = when {
             !oneRow -> maxOf(twoRowFit, if (LiteSettings.largeClock) newClockY + LARGE_CLOCK_H + platePad else 0f)
             peek -> canvasH - PITCH - 12f - firstGap
@@ -196,9 +233,11 @@ class HomeView(context: Context, private val host: Host) : FrameLayout(context) 
             else -> canvasH - TILE_H - 70f
         }
         shelfLift = if (oneRow) 0f else topRowY - twoRowFit
-        if (newClockY != clockY) {
-            clockY = newClockY
-            (clock.layoutParams as? LayoutParams)?.let { if (LiteSettings.largeClock) clock.layoutParams = it.apply { topMargin = Ui.pxi(clockY) } }
+        clockY = newClockY
+        (clock.layoutParams as? LayoutParams)?.let {
+            if (LiteSettings.largeClock && it.topMargin != Ui.pxi(clockY)) {
+                clock.layoutParams = it.apply { topMargin = Ui.pxi(clockY) }
+            }
         }
         // The plate holds both rows in two-row mode, as in the full app.
         val plateH = TILE_H + 2 * PLATE_PAD_V + firstGap + if (shelfRows > 1) shelfSecond else 0f
@@ -229,7 +268,7 @@ class HomeView(context: Context, private val host: Host) : FrameLayout(context) 
         for (app in list) {
             val (t, n) = old.remove(app.key) ?: (TileView(context) to nameView(context)).also { (t, n) ->
                 layer.addView(t, 1, LayoutParams(Ui.pxi(TILE_W + 2 * TILE_EXT), Ui.pxi(TILE_H + 2 * TILE_EXT)))
-                layer.addView(n, LayoutParams(Ui.pxi(TILE_W + 36f), Ui.pxi(24f)))
+                layer.addView(n, LayoutParams(Ui.pxi(NAME_W), Ui.pxi(NAME_H)))
                 t.setOnClickListener { tapped(tiles.indexOf(t), long = false) }
                 t.setOnLongClickListener { tapped(tiles.indexOf(t), long = true); true }
             }
@@ -265,13 +304,8 @@ class HomeView(context: Context, private val host: Host) : FrameLayout(context) 
     }
 
     /** The full app's GridMetrics.scrollFor: rows rest at 37% of the screen, the row above in view. */
-    private fun scrollFor(row: Int): Float {
-        if (row <= 0) return 0f
-        val rows = (apps.size + COLS - 1) / COLS
-        val wanted = topRowY + PITCH * row - restY
-        val bottom = topRowY + PITCH * rows + 36f - canvasH
-        return minOf(wanted, maxOf(bottom, topRowY + PITCH - restY))
-    }
+    private fun scrollFor(row: Int): Float =
+        computeGridScroll(row, (apps.size + COLS - 1) / COLS, topRowY, PITCH, safeTop, restY, canvasH)
 
     /**
      * Without hardware acceleration (4.x boxes with no GPU driver for it, Android-x86) every frame
@@ -296,6 +330,8 @@ class HomeView(context: Context, private val host: Host) : FrameLayout(context) 
         else -> !peek && i >= COLS
     }
 
+    private fun hiddenAbove(i: Int) = grid && y(i) - gridScroll < safeTop - 4f
+
     private fun showFocus(animate: Boolean, force: Boolean = false) {
         pill.focusedLook = focus == PILL
         val ring = LiteSettings.focusStyle == FocusStyle.HighContrast
@@ -305,6 +341,8 @@ class HomeView(context: Context, private val host: Host) : FrameLayout(context) 
         val gridChanged = newGrid != grid
         grid = newGrid
         if (gridChanged) place(animate)
+        val lift = if (newRow > 0 && !grid) shelfLift else 0f
+        gridScroll = scrollFor(if (grid) newRow - (shelfRows - 1) else 0) + lift
         tiles.forEachIndexed { i, t ->
             val on = i == focus
             t.lifted = on
@@ -312,19 +350,18 @@ class HomeView(context: Context, private val host: Host) : FrameLayout(context) 
             t.shadow = shadow
             t.moving = on && moving
             val s = if (on) FOCUS_SCALE else 1f
-            if (animate && smooth) t.animate().scaleX(s).scaleY(s).setDuration(160).setInterpolator(EASE).start()
-            else { t.scaleX = s; t.scaleY = s }
-            t.alpha = if (hiddenBelow(i)) 0f else 1f
-            placeName(i, on, ring)
+            val targetAlpha = if (hiddenBelow(i) || hiddenAbove(i)) 0f else 1f
+            if (animate && smooth) t.animate().scaleX(s).scaleY(s).alpha(targetAlpha).setDuration(160).setInterpolator(EASE).start()
+            else { t.animate().cancel(); t.scaleX = s; t.scaleY = s; t.alpha = targetAlpha }
+            placeName(i, on, ring, forceRestart = force)
         }
         hint.visibility = if (moving) VISIBLE else INVISIBLE
         if (newRow != row || gridChanged || !animate || force) {
             val wasGrid = row > 0 && !force
             row = newRow
-            val lift = if (row > 0 && !grid) shelfLift else 0f
             // Two rows go into the grid a row further down; they scroll a row less, so the grid
             // opens as from one row, the first row whole at the top.
-            val to = -Ui.px(scrollFor(if (grid) row - (shelfRows - 1) else 0) + lift)
+            val to = -Ui.px(gridScroll)
             val top = if (grid) 0f else 1f
             if (animate && smooth) {
                 layer.animate().translationY(to).setDuration(260).setInterpolator(EASE).start()
@@ -336,8 +373,16 @@ class HomeView(context: Context, private val host: Host) : FrameLayout(context) 
                 plate.alpha = top
             }
             pill.showTime = grid
+            if (gridChanged) invalidate()
             if (gridChanged || !animate || wasGrid != grid) host.inGrid(grid)
         }
+    }
+
+    fun setMarqueeEnabled(enabled: Boolean) {
+        if (marqueeEnabled == enabled) return
+        marqueeEnabled = enabled
+        val ring = LiteSettings.focusStyle == FocusStyle.HighContrast
+        names.indices.forEach { i -> placeName(i, i == focus, ring, forceRestart = enabled && i == focus) }
     }
 
     /**
@@ -345,17 +390,22 @@ class HomeView(context: Context, private val host: Host) : FrameLayout(context) 
      * otherwise, the others a little dimmer when all are shown. It sits just under the grown tile
      * and its frame.
      */
-    private fun placeName(i: Int, on: Boolean, ring: Boolean) {
+    private fun placeName(i: Int, on: Boolean, ring: Boolean, forceRestart: Boolean = false) {
         val n = names[i]
         val onPlate = hasPlate && i < COLS * shelfRows
-        val show = (!onPlate || plateNames) && !hiddenBelow(i) && (on || LiteSettings.showAllNames) && !(on && moving)
+        val show = (!onPlate || plateNames) && !hiddenBelow(i) && !hiddenAbove(i) && (on || LiteSettings.showAllNames) && !(on && moving)
+        n.animate().cancel()
         n.visibility = if (show) VISIBLE else INVISIBLE
-        if (!show) return
+        if (!show) {
+            setNameMarquee(n, false)
+            return
+        }
+        setNameMarquee(n, on && marqueeEnabled && !moving, forceRestart = forceRestart)
         n.alpha = if (on) 1f else 0.7f
         var dy = TILE_H + 10f
         if (on) dy += TILE_H * (FOCUS_SCALE - 1) / 2 + if (onPlate || !ring) 0f else (RING_GAP + RING_WIDTH) * FOCUS_SCALE
-        n.translationX = Ui.px(x(i) + TILE_W / 2) - n.layoutParams.width / 2f
-        n.translationY = Ui.px(y(i) + dy)
+        n.translationX = (Ui.px(x(i) + TILE_W / 2) - n.layoutParams.width / 2f).roundToInt().toFloat()
+        n.translationY = Ui.px(y(i) + dy).roundToInt().toFloat()
     }
 
     fun onKey(e: KeyEvent): Boolean {
@@ -587,7 +637,11 @@ class HomeView(context: Context, private val host: Host) : FrameLayout(context) 
         val GAP get() = when (COLS) { 4 -> 34f; 6 -> 24f; else -> 28f }
         val TILE_W get() = (960f - 2 * MARGIN - (COLS - 1) * GAP) / COLS
         val TILE_H get() = TILE_W * 9 / 16
-        val PITCH get() = TILE_H + 50f
+        val NAME_TEXT_SIZE get() = 15f * LiteSettings.appNameScale.factor
+        val EXTRA_NAME_ROOM get() = (NAME_TEXT_SIZE - 15f).coerceAtLeast(0f) * 1.6f
+        val NAME_W get() = minOf(TILE_W + 28f, TILE_W + GAP - 8f)
+        val NAME_H get() = maxOf(24f, NAME_TEXT_SIZE * 1.45f)
+        val PITCH get() = TILE_H + 50f + EXTRA_NAME_ROOM
         const val FOCUS_SCALE = 1.15f
         const val CORNER = 12f
         const val RING_GAP = 5f
@@ -598,27 +652,124 @@ class HomeView(context: Context, private val host: Host) : FrameLayout(context) 
         const val PLATE_PAD_V = 20f
         const val PLATE_MARGIN_BOTTOM = 30f
         /** The plate grows by this under the top row to hold every name. */
-        const val PLATE_NAME_ROOM = 28f
+        val PLATE_NAME_ROOM get() = 28f + EXTRA_NAME_ROOM
         /** Top of the large clock: the date's capitals, just under the status pill. */
         const val CLOCK_Y = 80f
+        val STATUS_PILL_H get() = 34f * LiteSettings.statusBarScale.factor
+        val LARGE_CLOCK_TOP get() = maxOf(CLOCK_Y, 28f + STATUS_PILL_H + 14f)
         /** The full app's ShelfRowGap, RowNameRoom and LargeClockHeight. */
         const val SHELF_ROW_GAP = 30f
-        const val ROW_NAME_ROOM = 50f
+        val ROW_NAME_ROOM get() = 50f + EXTRA_NAME_ROOM
         const val LARGE_CLOCK_H = 152f
         private val EASE = DecelerateInterpolator(1.6f)
 
+        fun computeGridScroll(
+            row: Int,
+            rows: Int,
+            topRowY: Float,
+            pitch: Float,
+            safeTop: Float,
+            restY: Float,
+            canvasH: Float,
+        ): Float {
+            if (row <= 0) return 0f
+            val wanted = topRowY + pitch * row - restY
+            val minScroll = topRowY - safeTop
+            val bottom = topRowY + pitch * rows + 36f - canvasH
+            return if (bottom <= minScroll) minScroll else maxOf(wanted, minScroll)
+        }
+
+        fun styleNameView(n: TextView) {
+            n.textPx(NAME_TEXT_SIZE)
+        }
+
         /** An app's name under its tile: Type.Headline, centred, with the full app's soft shadow. */
-        fun nameView(context: Context) = TextView(context).apply {
+        fun nameView(context: Context): TextView = MarqueeTextView(context).apply {
             setTextColor(Ui.WHITE)
-            textPx(15f)
             typeface = Ui.font(600)
             gravity = Gravity.CENTER_HORIZONTAL
             setSingleLine()
             ellipsize = TextUtils.TruncateAt.END
+            marqueeRepeatLimit = -1
+            isHorizontalFadingEdgeEnabled = false
             includeFontPadding = false
             setShadowLayer(Ui.px(4f), 0f, 0f, 0x99000000.toInt())
+            styleNameView(this)
             visibility = INVISIBLE
         }
+
+        fun setNameMarquee(n: TextView, active: Boolean, forceRestart: Boolean = false) {
+            n.isHorizontalFadingEdgeEnabled = false
+            if (active) {
+                if (!forceRestart && n.ellipsize == TextUtils.TruncateAt.MARQUEE && n.isSelected && n.width > 0) return
+                n.ellipsize = TextUtils.TruncateAt.MARQUEE
+                n.marqueeRepeatLimit = -1
+                n.isSelected = false
+                n.post {
+                    if (n.ellipsize == TextUtils.TruncateAt.MARQUEE && n.visibility == VISIBLE) {
+                        n.isSelected = true
+                    }
+                }
+            } else {
+                n.isSelected = false
+                n.ellipsize = TextUtils.TruncateAt.END
+            }
+        }
+    }
+}
+
+/**
+ * TextView subclass that keeps native TruncateAt.MARQUEE while replacing Android 9's buggy
+ * rotated/unclipped horizontal fading edge with an un-rotated DST_OUT gradient inside a clipped
+ * layer, eliminating 1-2px right-edge white/shadow artifacts.
+ */
+class MarqueeTextView(context: Context) : TextView(context) {
+    private val fadePaint = Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_OUT) }
+    private var cachedW = 0
+    private var cachedFade = 0f
+    private var leftShader: LinearGradient? = null
+    private var rightShader: LinearGradient? = null
+
+    override fun draw(canvas: Canvas) {
+        if (ellipsize != TextUtils.TruncateAt.MARQUEE || !isSelected || width <= 0 || height <= 0) {
+            super.draw(canvas)
+            return
+        }
+        val leftStrength = leftFadingEdgeStrength
+        val rightStrength = rightFadingEdgeStrength
+        if (leftStrength <= 0f && rightStrength <= 0f) {
+            super.draw(canvas)
+            return
+        }
+        val w = width.toFloat()
+        val h = height.toFloat()
+        val fadeLen = Ui.px(12f).coerceAtMost(w / 3f)
+        if (cachedW != width || cachedFade != fadeLen) {
+            cachedW = width
+            cachedFade = fadeLen
+            leftShader = LinearGradient(1f, 0f, fadeLen, 0f, 0xFF000000.toInt(), 0x00000000, Shader.TileMode.CLAMP)
+            rightShader = LinearGradient(w - fadeLen, 0f, w - 1f, 0f, 0x00000000, 0xFF000000.toInt(), Shader.TileMode.CLAMP)
+        }
+        val sx = scrollX.toFloat()
+        val sc = if (Build.VERSION.SDK_INT >= 21) {
+            canvas.saveLayer(sx, 0f, sx + w, h, null)
+        } else {
+            @Suppress("DEPRECATION")
+            canvas.saveLayer(sx, 0f, sx + w, h, null, Canvas.ALL_SAVE_FLAG)
+        }
+        super.draw(canvas)
+        if (sx != 0f) canvas.translate(sx, 0f)
+        if (leftStrength > 0f) {
+            fadePaint.shader = leftShader
+            fadePaint.alpha = (leftStrength.coerceIn(0f, 1f) * 255f).toInt()
+            canvas.drawRect(-2f, -2f, fadeLen, h + 2f, fadePaint)
+        }
+        if (rightStrength > 0f) {
+            fadePaint.shader = rightShader
+            fadePaint.alpha = (rightStrength.coerceIn(0f, 1f) * 255f).toInt()
+            canvas.drawRect(w - fadeLen, -2f, w + 2f, h + 2f, fadePaint)
+        }
+        canvas.restoreToCount(sc)
     }
 }
 

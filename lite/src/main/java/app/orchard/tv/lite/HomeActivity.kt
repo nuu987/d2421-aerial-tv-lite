@@ -179,6 +179,7 @@ class HomeActivity : Activity(), HomeView.Host {
         showNetwork()
         if (sdmcBattery) refreshSdmcBattery()
         resetIdle()
+        syncMarquee()
         // TCL MStar: off the main thread, ask the adapter whether Home may restore STORAGE.
         // It only does so after Lite itself switched the input (or on the STORAGE-backed
         // firmware); CEC at boot and the viewer's own remote input key are left alone.
@@ -193,6 +194,7 @@ class HomeActivity : Activity(), HomeView.Host {
         Kids.homeInFront = false
         handler.removeCallbacks(idle)
         hideSaver()
+        syncMarquee()
         // Back on Home the PIN is asked again (the full app relocks when an app opens).
         LiteSettings.relock()
         super.onPause()
@@ -576,6 +578,15 @@ class HomeActivity : Activity(), HomeView.Host {
                     closeMenu()
                     LiteSettings.chooseBootApp(if (boots) null else app.key)
                 }
+                add(Glyph.Pencil, R.string.menu_rename_app) {
+                    closeMenu()
+                    val orig = all.firstOrNull { it.key == app.key }?.label ?: app.label
+                    showPanel(RenameAppDialog(this, ::closePanel, app.label, orig) { newName ->
+                        closePanel()
+                        AppNames.rename(app.key, newName)
+                        arrange()
+                    }, keepBelow = true)
+                }
                 if (app.removable) add(Glyph.Trash, R.string.menu_uninstall, destructive = true) {
                     closeAll()
                     open(Intent(Intent.ACTION_DELETE, Uri.parse("package:" + app.component.packageName)))
@@ -821,6 +832,7 @@ class HomeActivity : Activity(), HomeView.Host {
         if (p is Personalize) handler.postDelayed({ if (panels.lastOrNull() === p) home.coveredBelow = p.covers }, 400)
         // Panels at the top right take the status pill's place, as in the full app.
         home.topRight.alpha = if (panels.any { it is ControlCenter || it is HiddenApps }) 0f else 1f
+        syncMarquee()
         redrawAllInSoftware()
     }
 
@@ -828,7 +840,15 @@ class HomeActivity : Activity(), HomeView.Host {
         panels.removeLastOrNull()?.let { root.removeView(it) }
         home.coveredBelow = 0
         home.topRight.alpha = if (panels.any { it is ControlCenter || it is HiddenApps }) 0f else 1f
+        syncMarquee()
         redrawAllInSoftware()
+    }
+
+    private fun syncMarquee() {
+        val active = resumed && saver == null
+        home.setMarqueeEnabled(active && panels.isEmpty())
+        val top = panels.lastOrNull()
+        for (p in panels) if (p is FolderView) p.setMarqueeEnabled(active && p === top)
     }
 
     /** Every panel but Kids mode's lock, which only the mode itself takes away (kidsChanged). */
@@ -863,6 +883,7 @@ class HomeActivity : Activity(), HomeView.Host {
         // long stretch it lets go so the TV's own power policy can still turn the panel off.
         window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         handler.postDelayed(releaseScreen, SCREENSAVER_HOLD_MS)
+        syncMarquee()
     }
 
     private val releaseScreen = Runnable { window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
@@ -878,6 +899,7 @@ class HomeActivity : Activity(), HomeView.Host {
         showBackdrop()
         home.refreshClock()
         resetIdle()
+        syncMarquee()
     }
 
     private val idle = Runnable { if (resumed && panels.none { it is PinPad }) showSaver() }

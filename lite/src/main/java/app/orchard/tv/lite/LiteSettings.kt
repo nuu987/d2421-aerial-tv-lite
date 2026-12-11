@@ -42,6 +42,17 @@ enum class Effects(val key: String) {
     }
 }
 
+enum class UiScale(val key: String, val factor: Float) {
+    Default("1.0", 1.0f),
+    X12("1.2", 1.2f),
+    X15("1.5", 1.5f),
+    X20("2.0", 2.0f);
+
+    companion object {
+        fun of(key: String?) = entries.firstOrNull { it.key == key } ?: Default
+    }
+}
+
 /**
  * Lite's preferences, under the full app's names and defaults (settings/AerialSettings.kt), so the
  * two read alike and the phone page's settings mean the same. Main thread only.
@@ -63,9 +74,11 @@ object LiteSettings {
     private var chosenAllNames = false
     /** As chosen; every name in Elders mode. */
     val showAllNames: Boolean get() = chosenAllNames || (Kids.active && Kids.kind == KidsKind.Elders)
+    var appNameScale = UiScale.Default; private set
     var clockRight = false; private set
     var largeClock = false; private set
     var clockHours = ClockHours.System; private set
+    var statusBarScale = UiScale.Default; private set
     /** No app menus on Home or in folders, as the full app's homeLocked (issues #717 #1013 #1106). */
     var homeLocked = false; private set
     /** How often "My Photos, in turn" moves on, in minutes; the full app's photoMinutes (#1314). */
@@ -100,9 +113,11 @@ object LiteSettings {
         chosenColumns = prefs.getInt("home_columns", 5).takeIf { it in HOME_COLUMNS } ?: 5
         homePlate = prefs.getBoolean("home_plate", true)
         chosenAllNames = prefs.getBoolean("show_all_names", false)
+        appNameScale = UiScale.of(prefs.getString("app_name_scale", null))
         clockRight = prefs.getBoolean("clock_right", false)
         largeClock = prefs.getBoolean("large_clock", false)
         clockHours = ClockHours.of(prefs.getString("clock_hours", null))
+        statusBarScale = UiScale.of(prefs.getString("status_bar_scale", null))
         homeLocked = prefs.getBoolean("home_locked", false)
         photoMinutes = prefs.getInt("photo_minutes", DAY_MINUTES).takeIf { it in PHOTO_MINUTES } ?: DAY_MINUTES
         screensaverClock = prefs.getBoolean("screensaver_clock", true)
@@ -128,11 +143,13 @@ object LiteSettings {
     fun choosePeekNextRow(v: Boolean) { peekNextRow = v; put { putBoolean("peek_next_row", v) } }
     fun chooseHomePlate(v: Boolean) { homePlate = v; put { putBoolean("home_plate", v) } }
     fun chooseShowAllNames(v: Boolean) { chosenAllNames = v; put { putBoolean("show_all_names", v) } }
+    fun chooseAppNameScale(v: UiScale) { appNameScale = v; put { putString("app_name_scale", v.key) } }
     fun chooseClockRight(v: Boolean) { clockRight = v; put { putBoolean("clock_right", v) } }
     fun chooseLargeClock(v: Boolean) { largeClock = v; put { putBoolean("large_clock", v) } }
     fun choosePhotoMinutes(v: Int) { if (v in PHOTO_MINUTES) { photoMinutes = v; put { putInt("photo_minutes", v) } } }
     fun chooseHomeLocked(v: Boolean) { homeLocked = v; put { putBoolean("home_locked", v) } }
     fun chooseClockHours(v: ClockHours) { clockHours = v; put { putString("clock_hours", v.key) } }
+    fun chooseStatusBarScale(v: UiScale) { statusBarScale = v; put { putString("status_bar_scale", v.key) } }
     fun chooseScreensaverClock(v: Boolean) { screensaverClock = v; put { putBoolean("screensaver_clock", v) } }
     fun chooseScreensaverCaption(v: Boolean) { screensaverCaption = v; put { putBoolean("screensaver_caption", v) } }
     fun chooseBackStartsScreensaver(v: Boolean) { backStartsScreensaver = v; put { putBoolean("back_starts_screensaver", v) } }

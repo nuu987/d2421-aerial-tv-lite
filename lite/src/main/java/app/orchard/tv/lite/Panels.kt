@@ -546,6 +546,8 @@ class Personalize(
                 LiteSettings.homePlate) { LiteSettings.chooseHomePlate(it); onLayout() }
             choices(R.string.st_names, string(R.string.st_names_hint), listOf(false to R.string.st_names_focused, true to R.string.st_names_all),
                 LiteSettings.showAllNames) { LiteSettings.chooseShowAllNames(it); onLayout() }
+            choices(R.string.st_name_size, string(R.string.st_name_size_hint), SCALE_CHOICES,
+                LiteSettings.appNameScale) { LiteSettings.chooseAppNameScale(it); onLayout() }
             val hidden = Chip(context, if (hiddenCount == 0) string(R.string.st_hidden_none) else context.getString(R.string.st_hidden_count, hiddenCount), { false }, Glyph.ChevronRight)
                 .apply { action = onHidden }
             settingRow(R.string.st_hidden_apps, string(R.string.st_hidden_apps_hint), listOf(hidden))
@@ -561,6 +563,8 @@ class Personalize(
             choices(R.string.st_clock_hours, string(R.string.st_clock_hours_hint),
                 listOf(ClockHours.System to R.string.st_clock_hours_system, ClockHours.H24 to R.string.st_clock_hours_24, ClockHours.H12 to R.string.st_clock_hours_12),
                 LiteSettings.clockHours) { LiteSettings.chooseClockHours(it); onLayout() }
+            choices(R.string.st_status_bar_size, string(R.string.st_status_bar_size_hint), SCALE_CHOICES,
+                LiteSettings.statusBarScale) { LiteSettings.chooseStatusBarScale(it); onLayout() }
         }
         col.add(space(context, 10f))
         group {
@@ -838,6 +842,12 @@ class Personalize(
     companion object {
         /** The full app's Wallpapers.FEATURED_BUILTINS. */
         private val FEATURED = setOf("grad:hills_dawn", "grad:hills_night", "grad:dunes_gold", "grad:sea_sunset", "grad:waves_blue", "grad:aurora")
+        private val SCALE_CHOICES = listOf(
+            UiScale.Default to R.string.st_scale_default,
+            UiScale.X12 to R.string.st_scale_12,
+            UiScale.X15 to R.string.st_scale_15,
+            UiScale.X20 to R.string.st_scale_20,
+        )
         /** Cards' pictures by wallpaper, kept while Lite runs. */
         private val faces = HashMap<String, Bitmap>()
     }

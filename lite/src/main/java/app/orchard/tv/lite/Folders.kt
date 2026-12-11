@@ -5,13 +5,20 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
+import android.graphics.drawable.GradientDrawable
+import android.text.InputFilter
+import android.text.InputType
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import app.orchard.tv.lite.Ui.textPx
+import kotlin.math.roundToInt
 
 /**
  * An open folder, as the full app's FolderView: its name over its apps, at Home's tile size, on
@@ -37,6 +44,7 @@ class FolderView(
     private val press = Press()
     /** The focused app follows the remote, as on Home (issue #1344). */
     private var moving = false
+    private var marqueeEnabled = true
     private val hint = TextView(context)
 
     init {
@@ -91,7 +99,7 @@ class FolderView(
             t.translationX = Ui.px(x(i) - HomeView.TILE_EXT)
             t.translationY = Ui.px(y(i) - HomeView.TILE_EXT)
             val n = HomeView.nameView(context).apply { text = app.label }
-            content.addView(n, LayoutParams(Ui.pxi(HomeView.TILE_W + 36f), Ui.pxi(24f)))
+            content.addView(n, LayoutParams(Ui.pxi(HomeView.NAME_W), Ui.pxi(HomeView.NAME_H)))
             tiles += t; names += n
         }
         focus = list.indexOfFirst { it.key == focusedKey }.takeIf { it >= 0 } ?: focus.coerceIn(0, (list.size - 1).coerceAtLeast(0))
@@ -113,18 +121,30 @@ class FolderView(
             val s = if (on) HomeView.FOCUS_SCALE else 1f
             if (smooth) t.animate().scaleX(s).scaleY(s).setDuration(160).start() else { t.scaleX = s; t.scaleY = s }
             val n = names[i]
-            n.visibility = if ((on || LiteSettings.showAllNames) && !(on && moving)) VISIBLE else INVISIBLE
+            val show = (on || LiteSettings.showAllNames) && !(on && moving)
+            n.visibility = if (show) VISIBLE else INVISIBLE
+            HomeView.setNameMarquee(n, show && on && marqueeEnabled && !moving)
             n.alpha = if (on) 1f else 0.7f
             var dy = HomeView.TILE_H + 10f
             if (on) dy += HomeView.TILE_H * (HomeView.FOCUS_SCALE - 1) / 2 + if (ring) (HomeView.RING_GAP + HomeView.RING_WIDTH) * HomeView.FOCUS_SCALE else 0f
-            n.translationX = Ui.px(x(i) + HomeView.TILE_W / 2) - n.layoutParams.width / 2f
-            n.translationY = Ui.px(y(i) + dy)
+            n.translationX = (Ui.px(x(i) + HomeView.TILE_W / 2) - n.layoutParams.width / 2f).roundToInt().toFloat()
+            n.translationY = Ui.px(y(i) + dy).roundToInt().toFloat()
         }
         hint.visibility = if (moving) VISIBLE else INVISIBLE
         // Rows past the bottom scroll up, the focused one kept in view with room for its name.
-        val bottom = y(focus) + HomeView.PITCH + 24f
+        val bottom = y(focus) + HomeView.PITCH + Ui.pxi(HomeView.NAME_H - 24f).coerceAtLeast(0).toFloat() / Ui.u
         val shift = -(bottom - Ui.canvasH).coerceAtLeast(0f)
         if (smooth) content.animate().translationY(Ui.px(shift)).setDuration(220).start() else content.translationY = Ui.px(shift)
+    }
+
+    fun setMarqueeEnabled(enabled: Boolean) {
+        if (marqueeEnabled == enabled) return
+        marqueeEnabled = enabled
+        names.forEachIndexed { i, n ->
+            val on = i == focus
+            val show = n.visibility == VISIBLE
+            HomeView.setNameMarquee(n, show && on && marqueeEnabled && !moving, forceRestart = enabled && on)
+        }
     }
 
     /** Starts moving [key] (from its menu). */
@@ -330,5 +350,178 @@ class PinPad(context: Context, close: () -> Unit, private val mode: Mode, privat
             KeyEvent.KEYCODE_DPAD_LEFT to 'L',
             KeyEvent.KEYCODE_DPAD_RIGHT to 'R',
         )
+    }
+}
+
+/**
+ * Centered frosted-glass modal for renaming an app on Home or inside a folder.
+ */
+class RenameAppDialog(
+    context: Context,
+    close: () -> Unit,
+    currentName: String,
+    private val originalName: String,
+    private val onConfirm: (String?) -> Unit,
+) : Sheet(context, close) {
+
+    private var editing = true
+    private val inputBg = GradientDrawable().apply {
+        setColor(Ui.FILL)
+        cornerRadius = Ui.px(12f)
+        setStroke(Ui.pxi(2f), Ui.FOCUS)
+    }
+    private val edit = EditText(context).apply {
+        setText(currentName)
+        setSelection(text.length)
+        hint = context.getString(R.string.rename_hint)
+        setHintTextColor(Ui.SECONDARY)
+        setTextColor(Ui.WHITE)
+        textPx(16f)
+        typeface = Ui.font(500)
+        setSingleLine(true)
+        inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        imeOptions = EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_EXTRACT_UI
+        filters = arrayOf(InputFilter.LengthFilter(AppNames.MAX_NAME))
+        isFocusable = true
+        isFocusableInTouchMode = true
+        setPadding(Ui.pxi(14f), Ui.pxi(8f), Ui.pxi(14f), Ui.pxi(8f))
+        @Suppress("DEPRECATION")
+        setBackgroundDrawable(inputBg)
+        setOnClickListener { focusInput(showKeyboard = true) }
+        setOnEditorActionListener { _, actionId, _ ->
+            if (actionId == EditorInfo.IME_ACTION_DONE || actionId == EditorInfo.IME_ACTION_GO || actionId == EditorInfo.IME_ACTION_NEXT) {
+                submit()
+                true
+            } else false
+        }
+    }
+
+    init {
+        addView(View(context).apply { setBackgroundColor(0x73000000) }, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        val panel = GlassBox(context, 28f)
+        val col = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(Ui.pxi(36f), Ui.pxi(28f), Ui.pxi(36f), Ui.pxi(28f))
+        }
+        col.addView(
+            context.label(context.getString(R.string.menu_rename_app), 19f, 600, display = true),
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        )
+        col.addView(
+            edit,
+            LinearLayout.LayoutParams(Ui.pxi(340f), Ui.pxi(48f)).apply { topMargin = Ui.pxi(18f) }
+        )
+        val cancelBtn = KeyButton(context, context.getString(R.string.rename_cancel), w = 156f).apply {
+            action = { hideIme(); close() }
+        }
+        val okBtn = KeyButton(context, context.getString(R.string.rename_ok), w = 156f).apply {
+            action = { submit() }
+        }
+        val btnRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+        btnRow.addView(cancelBtn)
+        btnRow.addView(okBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            leftMargin = Ui.pxi(16f)
+        })
+        col.addView(btnRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = Ui.pxi(18f)
+        })
+        row(cancelBtn, okBtn)
+        panel.addView(col)
+        addView(panel, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+        unclip()
+        edit.post { focusInput(showKeyboard = true) }
+    }
+
+    private fun updateInputStroke(focused: Boolean) {
+        inputBg.setStroke(Ui.pxi(if (focused) 2f else 1f), if (focused) Ui.FOCUS else Ui.HAIRLINE)
+        edit.invalidate()
+    }
+
+    private fun focusInput(showKeyboard: Boolean) {
+        editing = true
+        focused?.focusedLook = false
+        edit.isFocusable = true
+        edit.isFocusableInTouchMode = true
+        edit.requestFocus()
+        edit.setSelection(edit.text.length)
+        updateInputStroke(true)
+        if (showKeyboard) {
+            edit.postDelayed({
+                if (editing && edit.windowToken != null) showIme()
+            }, 80)
+        }
+    }
+
+    private fun showIme() {
+        val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager ?: return
+        imm.showSoftInput(edit, InputMethodManager.SHOW_IMPLICIT)
+    }
+
+    private fun hideIme() {
+        val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager ?: return
+        imm.hideSoftInputFromWindow(edit.windowToken, 0)
+    }
+
+    private fun submit() {
+        hideIme()
+        onConfirm(normalizeRename(edit.text.toString(), originalName))
+    }
+
+    override fun onKey(e: KeyEvent): Boolean {
+        val code = e.keyCode
+        if (editing) {
+            when (code) {
+                KeyEvent.KEYCODE_DPAD_DOWN -> {
+                    if (e.action == KeyEvent.ACTION_DOWN) {
+                        hideIme()
+                        editing = false
+                        edit.clearFocus()
+                        updateInputStroke(false)
+                        focusFirst(0, 1)
+                    }
+                    return true
+                }
+                KeyEvent.KEYCODE_DPAD_UP -> return true
+                KeyEvent.KEYCODE_DPAD_CENTER -> {
+                    if (e.action == KeyEvent.ACTION_UP) showIme()
+                    return true
+                }
+                KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> {
+                    if (e.action == KeyEvent.ACTION_UP) submit()
+                    return true
+                }
+                KeyEvent.KEYCODE_BACK -> {
+                    if (e.action == KeyEvent.ACTION_UP) {
+                        hideIme()
+                        close()
+                    }
+                    return true
+                }
+                else -> return false
+            }
+        }
+        if (code == KeyEvent.KEYCODE_DPAD_UP) {
+            if (e.action == KeyEvent.ACTION_DOWN) focusInput(showKeyboard = false)
+            return true
+        }
+        if (code == KeyEvent.KEYCODE_BACK && e.action == KeyEvent.ACTION_UP) {
+            hideIme()
+            close()
+            return true
+        }
+        return super.onKey(e)
+    }
+
+    override fun onDetachedFromWindow() {
+        hideIme()
+        super.onDetachedFromWindow()
+    }
+
+    companion object {
+        fun normalizeRename(input: String, original: String): String? {
+            val trimmed = input.trim()
+            return if (trimmed.isEmpty() || trimmed == original.trim()) null else trimmed
+        }
     }
 }
