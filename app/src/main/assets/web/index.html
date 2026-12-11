@@ -367,17 +367,6 @@
     <button class="item" role="radio" data-style="standard"><span class="txt"><span data-i18n="focus_standard"></span><span class="sub" data-i18n="focus_hint_standard"></span></span><svg class="tick" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button>
   </div>
 
-  <h2 data-i18n="weather"></h2>
-  <div class="list">
-    <label class="item"><span class="txt" data-i18n="sw_weather"></span><input class="switch" type="checkbox" id="swWeather" data-setting="showWeather"></label>
-    <div class="item wx"><b id="wxNow">—</b><span id="wxPlace"></span></div>
-    <form class="item field" id="cityForm">
-      <input id="city" type="text" data-i18n-placeholder="city_ph" enterkeyhint="done" autocomplete="off">
-      <button class="link" id="cityBtn" data-i18n="set" disabled></button>
-    </form>
-  </div>
-  <p class="foot" id="wxHint"></p>
-
   <div id="moreKids"></div>
   <h2 data-i18n="this_tv"></h2>
   <div class="list">
@@ -1828,21 +1817,9 @@ window.addEventListener('drop', e => {
   if (videos.length) sendVideos(videos);
 });
 
-/* More tab: focus style and weather. */
-const weatherNames = { clear: t('wx_clear'), partlycloudy: t('wx_partlycloudy'), cloudy: t('wx_cloudy'), fog: t('wx_fog'), rain: t('wx_rain'), snow: t('wx_snow'), thunder: t('wx_thunder') };
+/* More tab: focus style. */
 function renderMore() {
-  $('#swWeather').checked = state.showWeather !== false;
   document.querySelectorAll('#focus [data-style]').forEach(b => b.setAttribute('aria-checked', b.dataset.style === state.focusStyle ? 'true' : 'false'));
-  const w = state.weather || {};
-  $('#wxNow').textContent = w.celsius !== undefined ? `${t('wx_temp', { n: w.celsius })} ${weatherNames[w.kind] || ''}` : '—';
-  $('#wxPlace').textContent = w.place || '';
-  const hint = $('#wxHint'); hint.replaceChildren();
-  if (w.chosen) {
-    hint.append(t('wx_chosen', { place: w.place }) + ' ');
-    const b = el('button', 'link', t('wx_auto_btn'));
-    b.onclick = async () => { try { take(await api('api/weather/auto', {})); toast(t('toast_auto')); } catch (e) { toast(t('toast_set_fail')); } };
-    hint.append(b);
-  } else hint.textContent = w.place ? t('wx_guessed', { place: w.place }) : t('wx_none');
 }
 function renderInputs() {
   const inputs = state.inputs || [];
@@ -1875,23 +1852,11 @@ async function setting(sw) {
   } catch (e) { sw.checked = !on; toast(t('toast_set_fail')); }
   sw.disabled = false;
 }
-['#swSaverTime', '#swSaverPlace', '#swWeather'].forEach(id => $(id).onchange = () => setting($(id)));
+['#swSaverTime', '#swSaverPlace'].forEach(id => $(id).onchange = () => setting($(id)));
 document.querySelectorAll('#focus [data-style]').forEach(b => b.onclick = async () => {
   if (b.dataset.style === state.focusStyle) return;
   try { take(await api('api/focus', { style: b.dataset.style })); toast(t('toast_tv_updated')); } catch (e) { toast(t('toast_set_fail')); }
 });
-$('#city').oninput = () => $('#cityBtn').disabled = !$('#city').value.trim();
-$('#cityForm').onsubmit = async e => {
-  e.preventDefault();
-  const name = $('#city').value.trim(); if (!name) return;
-  const btn = $('#cityBtn'); btn.disabled = true; $('#city').blur();
-  try {
-    const next = await api('api/weather/city', { name }); take(next);
-    toast(next.found ? t('toast_city_set', { place: next.weather.place }) : t('toast_city_nf', { name }));
-    if (next.found) $('#city').value = '';
-  } catch (err) { toast(t('toast_set_fail')); }
-  btn.disabled = !$('#city').value.trim();
-};
 
 let iconFor = null;
 $('#iconFile').onchange = async e => {

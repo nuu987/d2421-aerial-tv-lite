@@ -54,7 +54,6 @@ class PhoneServer private constructor(private val context: Context, private val 
         fun iconsChanged()
         fun wallpaperChanged(rebake: Boolean)
         fun settingsChanged()
-        fun weatherChanged()
         /** Every app Kids mode can show, in Home's order. */
         fun kidsCandidates(): List<AppEntry>
     }
@@ -96,7 +95,7 @@ class PhoneServer private constructor(private val context: Context, private val 
                 path.startsWith("/thumb/") -> thumb(java.net.URLDecoder.decode(path.removePrefix("/thumb/"), "UTF-8"))
                 post && path == "/api/wallpaper" -> {
                     val id = form(session)["id"].orEmpty()
-                    val known = id == Wallpapers.LATEST_DAILY || id == Wallpapers.ROTATE_PHOTOS || Wallpapers.items.any { it.id == id }
+                    val known = id == Wallpapers.ROTATE_PHOTOS || Wallpapers.items.any { it.id == id }
                     if (known) onMain { Wallpapers.select(id); ops.wallpaperChanged(rebake = true) }
                     json(state())
                 }
@@ -109,7 +108,6 @@ class PhoneServer private constructor(private val context: Context, private val 
                     val f = form(session)
                     val on = f["on"] == "1"
                     val known = when (f["key"]) {
-                        "showWeather" -> { onMain { LiteSettings.chooseShowWeather(on); ops.settingsChanged() }; true }
                         "screensaverClock" -> { onMain { LiteSettings.chooseScreensaverClock(on); ops.settingsChanged() }; true }
                         "screensaverCaption" -> { onMain { LiteSettings.chooseScreensaverCaption(on); ops.settingsChanged() }; true }
                         else -> false
@@ -185,17 +183,6 @@ class PhoneServer private constructor(private val context: Context, private val 
                     if (installed(pkg)) { CustomIcons.clear(pkg); onMain { ops.iconsChanged() } }
                     json(state())
                 }
-                post && path == "/api/weather/city" -> {
-                    val name = form(session)["name"].orEmpty()
-                    val found = name.isNotBlank() && Weather.choose(name)
-                    if (found) onMain { ops.weatherChanged() }
-                    json(state().put("found", found))
-                }
-                post && path == "/api/weather/auto" -> {
-                    Weather.useNetworkLocation()
-                    onMain { ops.weatherChanged() }
-                    json(state())
-                }
                 else -> text(Response.Status.NOT_FOUND, "Not found")
             }
         }.getOrElse {
@@ -217,7 +204,6 @@ class PhoneServer private constructor(private val context: Context, private val 
         }
         return JSONObject()
             .put("selected", Wallpapers.selectedId)
-            .put("latestDaily", Wallpapers.LATEST_DAILY)
             .put("rotatePhotos", Wallpapers.ROTATE_PHOTOS)
             .put("screensaver", Wallpapers.screensaver.key)
             .put("screensaverFollows", Wallpapers.screensaverFollows)
@@ -227,7 +213,6 @@ class PhoneServer private constructor(private val context: Context, private val 
             .put("videoRoom", ScreensaverVideos.room(context))
             .put("focusStyle", LiteSettings.focusStyle.key)
             .put("kids", onMain { kidsState() })
-            .put("showWeather", LiteSettings.showWeather)
             .put("screensaverClock", LiteSettings.screensaverClock)
             .put("screensaverCaption", LiteSettings.screensaverCaption)
             .put("wallpapers", list)
@@ -255,11 +240,6 @@ class PhoneServer private constructor(private val context: Context, private val 
                     val f = e.folder ?: return@forEach
                     put(JSONObject().put("id", f.id).put("key", e.key).put("name", f.name).put("count", f.apps.size).put("stamp", e.tile.hashCode()))
                 }
-            })
-            .put("weather", JSONObject().apply {
-                put("place", Weather.place ?: "")
-                put("chosen", Weather.chosen)
-                Weather.now?.let { put("celsius", it.celsius); put("kind", it.kind.name.lowercase()); put("day", it.day) }
             })
     }
 

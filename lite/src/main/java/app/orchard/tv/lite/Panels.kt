@@ -198,7 +198,10 @@ class ControlCenter(
         val buttons = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
         val inputs = RoundButton(context, Glyph.Input, context.getString(R.string.cc_inputs)).apply {
             action = {
-                if (SystemIntents.xiaomiInputs(context).isNotEmpty()) goTo(CcPage.Inputs)
+                if (SdmcMicrocast.hasService(context)) {
+                    close()
+                    SdmcMicrocast.switchToHdmi(context) { noInputs() }
+                } else if (SystemIntents.xiaomiInputs(context).isNotEmpty()) goTo(CcPage.Inputs)
                 // The TV's own input list where its remote's key shows one (SystemIntents): the
                 // panel goes away then, as it does for an app; another make's picker keeps it.
                 else if (SystemIntents.openInputsPanel(context)) close()
@@ -499,9 +502,9 @@ class Personalize(
         focusFirst(r, c)
     }
 
-    /** New daily photos or photos from the phone: their cards too. */
+    /** New photos from the phone: their cards too. */
     fun wallpapersChanged() {
-        synchronized(faces) { faces.remove(Wallpapers.LATEST_DAILY); faces.remove(Wallpapers.ROTATE_PHOTOS) }
+        synchronized(faces) { faces.remove(Wallpapers.ROTATE_PHOTOS) }
         refreshChips()
     }
 
@@ -558,8 +561,6 @@ class Personalize(
             choices(R.string.st_clock_hours, string(R.string.st_clock_hours_hint),
                 listOf(ClockHours.System to R.string.st_clock_hours_system, ClockHours.H24 to R.string.st_clock_hours_24, ClockHours.H12 to R.string.st_clock_hours_12),
                 LiteSettings.clockHours) { LiteSettings.chooseClockHours(it); onLayout() }
-            choices(R.string.wp_weather, null, listOf(true to R.string.st_on, false to R.string.st_off),
-                LiteSettings.showWeather) { LiteSettings.chooseShowWeather(it); onLayout() }
         }
         col.add(space(context, 10f))
         group {
@@ -615,11 +616,6 @@ class Personalize(
                 LiteSettings.backStartsScreensaver) { LiteSettings.chooseBackStartsScreensaver(it) }
         }
 
-        col.add(section(R.string.wp_weather), top = 22f)
-        group(string(if (Weather.chosen) R.string.wp_weather_chosen else R.string.wp_weather_guessed)) {
-            settingRow(R.string.wp_weather_city, null, emptyList(), value = weatherValue())
-        }
-        col.add(space(context, 10f))
         // One row says what it is; a title over it would only repeat it.
         group(string(R.string.st_pin_hint)) {
             choices(R.string.st_pin, null, listOf(false to R.string.st_pin_off, true to R.string.st_pin_on), LiteSettings.pinSet) { on ->
@@ -712,37 +708,17 @@ class Personalize(
         if (hintOf != null) chips.forEachIndexed { i, chip -> hints[chip] = hintOf(labels[i].first) to cardNoteView!! }
     }
 
-    /** Where the weather is for and what it is now; the city is set on the phone page. */
-    private fun weatherValue(): TextView {
-        val w = Weather.now
-        val text = if (w != null) {
-            val kind = string(when (w.kind) {
-                Weather.Kind.Clear -> R.string.wx_clear
-                Weather.Kind.PartlyCloudy -> R.string.wx_partly_cloudy
-                Weather.Kind.Cloudy -> R.string.wx_cloudy
-                Weather.Kind.Fog -> R.string.wx_fog
-                Weather.Kind.Rain -> R.string.wx_rain
-                Weather.Kind.Snow -> R.string.wx_snow
-                Weather.Kind.Thunder -> R.string.wx_thunder
-            })
-            listOfNotNull(Weather.place, context.getString(R.string.weather_temperature, w.celsius) + " $kind").joinToString(" · ")
-        } else string(R.string.wp_weather_none)
-        return context.label(text, 14f, 500, Ui.SECONDARY)
-    }
-
     // ---- wallpaper cards ----
 
     /**
-     * Every wallpaper in one row, in the full app's order: Bing's photo of the day, the owner's
-     * photos (with "every day another" from two up), a few of the built-in pictures. Past daily
-     * photos and the other built-ins only when one of them is the current choice.
+     * Every wallpaper in one row, in the full app's order: the owner's photos (with "every day
+     * another" from two up), and a few of the built-in pictures. Other built-ins only when one of
+     * them is the current choice.
      */
     private fun cards(): List<Wallpaper> {
         val items = Wallpapers.items
         val selected = Wallpapers.selectedId
         return buildList {
-            if (items.any { it.kind == WallpaperKind.Daily }) add(Wallpaper(Wallpapers.LATEST_DAILY, WallpaperKind.Daily, string(R.string.wp_daily_latest)))
-            addAll(items.filter { it.kind == WallpaperKind.Daily && it.id == selected })
             val photos = items.filter { it.kind == WallpaperKind.Photo }
             if (photos.size > 1) add(Wallpaper(Wallpapers.ROTATE_PHOTOS, WallpaperKind.Photo, string(R.string.wp_photos_rotate)))
             addAll(photos)
@@ -768,10 +744,8 @@ class Personalize(
             strip.addView(t, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { rightMargin = Ui.pxi(18f) })
             thumbs += t
             cardNotes[t] = when {
-                wp.id == Wallpapers.LATEST_DAILY -> string(R.string.wp_daily_note)
                 wp.id == Wallpapers.ROTATE_PHOTOS -> string(R.string.wp_photos_rotate_note)
                 wp.kind == WallpaperKind.Photo -> string(R.string.wp_photo_note)
-                wp.kind == WallpaperKind.Daily -> wp.caption
                 else -> null
             }
         }

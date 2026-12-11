@@ -8,12 +8,14 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.IntentFilter
 import android.content.res.Resources
+import android.database.ContentObserver
 import android.graphics.Bitmap
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.net.ConnectivityManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -66,7 +68,6 @@ class HomeActivity : Activity(), HomeView.Host {
         kidsWas = Kids.active
         Wallpapers.init(this)
         AppNames.init(this)
-        Weather.init(this)
         Sounds.init(this)
         // Control Center reads brightness on the main thread: bind Hisense's services ahead of it.
         VidaaBacklight.warm(this)
@@ -79,7 +80,6 @@ class HomeActivity : Activity(), HomeView.Host {
         hideBars()
         loadBackdrop()
         loadApps()
-        refreshDaily()
         PhoneServer.listen(this, phoneOps)
         registerReceiver(packages, IntentFilter().apply {
             addAction(Intent.ACTION_PACKAGE_ADDED)
@@ -95,7 +95,29 @@ class HomeActivity : Activity(), HomeView.Host {
         })
         @Suppress("DEPRECATION")
         registerReceiver(connectivity, IntentFilter(ConnectivityManager.CONNECTIVITY_ACTION))
-        showBattery(registerReceiver(battery, IntentFilter(Intent.ACTION_BATTERY_CHANGED)))
+        val hasSdmcWidget = SdmcMicrocast.hasWidgetProvider(this)
+        val hasSdmcService = SdmcMicrocast.hasService(this)
+        sdmcBattery = hasSdmcWidget || hasSdmcService
+        if (sdmcBattery) {
+            if (hasSdmcService) SdmcMicrocast.bind(this)
+            if (hasSdmcWidget) {
+                runCatching {
+                    contentResolver.registerContentObserver(SdmcMicrocast.WIDGET_URI, true, sdmcWidgetObserver)
+                    sdmcWidgetObserved = true
+                }
+            }
+            val chargerFilter = IntentFilter(SdmcMicrocast.ACTION_CHARGER_CHANGED)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(sdmcCharger, chargerFilter, Context.RECEIVER_EXPORTED)
+            } else {
+                @Suppress("UnspecifiedRegisterReceiverFlag")
+                registerReceiver(sdmcCharger, chargerFilter)
+            }
+            sdmcChargerRegistered = true
+        } else {
+            showBattery(registerReceiver(battery, IntentFilter(Intent.ACTION_BATTERY_CHANGED)))
+            batteryRegistered = true
+        }
         registerReceiver(clockSet, IntentFilter().apply {
             addAction(Intent.ACTION_DATE_CHANGED)
             addAction(Intent.ACTION_TIME_CHANGED)
@@ -116,7 +138,10 @@ class HomeActivity : Activity(), HomeView.Host {
         Kids.onNotice = {}
         unregisterReceiver(packages)
         unregisterReceiver(connectivity)
-        unregisterReceiver(battery)
+        if (batteryRegistered) unregisterReceiver(battery)
+        if (sdmcChargerRegistered) unregisterReceiver(sdmcCharger)
+        if (sdmcWidgetObserved) runCatching { contentResolver.unregisterContentObserver(sdmcWidgetObserver) }
+        if (SdmcMicrocast.hasService(this)) SdmcMicrocast.unbind(this)
         unregisterReceiver(clockSet)
         hideSaver()
         proxy.stop()
@@ -146,35 +171,13 @@ class HomeActivity : Activity(), HomeView.Host {
         root.systemUiVisibility = if (navBar) android.view.View.SYSTEM_UI_FLAG_HIDE_NAVIGATION else android.view.View.SYSTEM_UI_FLAG_LOW_PROFILE
     }
 
-    /**
-     * While Home stays in front (its screensaver too), a reading that fell due is fetched: looked at
-     * only as Home came to the front, a failed one was not tried again all night (the full app's
-     * Weather.whileShown, issue #1576). Weather decides whether anything is due.
-     */
-    private val weatherTick = object : Runnable {
-        override fun run() {
-            if (!resumed) return
-            // Also redrawn when nothing was fetched: the reading's age moves on (the full app's #1576).
-            showWeather()
-            Weather.refreshIfStale({ work.execute(it) }) { handler.post { showWeather() } }
-            // Bing's photo too, under its own limits: a Home that stayed in front for days kept
-            // the day it was last resumed on (SHARP LCD-xxBEL7A-C, Android 4.4, issue #1750).
-            refreshDaily()
-            handler.postDelayed(this, WEATHER_TICK_MS)
-        }
-    }
-
     override fun onResume() {
         super.onResume()
         resumed = true
         Kids.homeInFront = true
         home.refreshClock()
         showNetwork()
-        showWeather()
-        refreshDaily()
-        Weather.refreshIfStale({ work.execute(it) }) { handler.post { showWeather() } }
-        handler.removeCallbacks(weatherTick)
-        handler.postDelayed(weatherTick, WEATHER_TICK_MS)
+        if (sdmcBattery) refreshSdmcBattery()
         resetIdle()
         // TCL MStar: off the main thread, ask the adapter whether Home may restore STORAGE.
         // It only does so after Lite itself switched the input (or on the STORAGE-backed
@@ -189,15 +192,10 @@ class HomeActivity : Activity(), HomeView.Host {
         resumed = false
         Kids.homeInFront = false
         handler.removeCallbacks(idle)
-        handler.removeCallbacks(weatherTick)
         hideSaver()
         // Back on Home the PIN is asked again (the full app relocks when an app opens).
         LiteSettings.relock()
         super.onPause()
-    }
-
-    private fun showWeather() {
-        home.clock.weather = if (LiteSettings.showWeather) Weather.line(this) else null
     }
 
     /** The Home key while Home is in front: back to the first tile, as the full app does. */
@@ -264,9 +262,6 @@ class HomeActivity : Activity(), HomeView.Host {
             home.refreshClock()
             saver?.refreshTime()
             panels.forEach { (it as? ControlCenter)?.refreshTime() }
-            // A new day, or the clock set right after a boot at the wrong time: Bing's photo now
-            // rather than whenever Home next comes to the front (issue #1750).
-            refreshDaily(soon = true, newDay = intent.action == Intent.ACTION_DATE_CHANGED)
         }
     }
 
@@ -287,38 +282,6 @@ class HomeActivity : Activity(), HomeView.Host {
         }
     }
 
-    private var dailyCheckedAt = 0L
-
-    /**
-     * Bing's photo of the day: looked at again when Home is back, at most every three hours, and
-     * after a failed fetch as soon as a network comes up ([networkUp]) or half an hour on. Home
-     * started at boot before Wi-Fi joined failed once and stayed in front, so it never looked
-     * again (Lite in /system, ZTE W152D, Android 11, issue #1443). [soon] skips the three hours:
-     * the date or the clock changed, or today's photo was not out half an hour ago. While it is not
-     * out, half-hourly again, as the full app's retryDailyLater: a fetch that found nothing new
-     * used to be the last until Home came back (SHARP, Android 4.4, issue #1750).
-     */
-    private fun refreshDaily(networkUp: Boolean = false, soon: Boolean = false, newDay: Boolean = false) {
-        val retry = soon || Wallpapers.dailyFailed && (networkUp || SystemClock.elapsedRealtime() - dailyCheckedAt >= DAILY_RETRY_MS)
-        if (!retry && SystemClock.elapsedRealtime() - dailyCheckedAt < 3 * 60 * 60 * 1000L && dailyCheckedAt != 0L) return
-        dailyCheckedAt = SystemClock.elapsedRealtime()
-        handler.removeCallbacks(dailyRetry)
-        work.execute {
-            if (!Wallpapers.refreshDaily(newDay)) {
-                if (Wallpapers.dailyFailed || !Wallpapers.hasTodaysDaily()) {
-                    handler.post { if (!isFinishing) handler.postDelayed(dailyRetry, DAILY_RETRY_MS) }
-                }
-                return@execute
-            }
-            handler.post {
-                Wallpapers.rebuildList()
-                if (Wallpapers.selectedId.startsWith("daily:") || Wallpapers.resolve()?.kind == WallpaperKind.Daily) loadBackdrop()
-                (panels.lastOrNull() as? Personalize)?.wallpapersChanged()
-            }
-        }
-    }
-
-    /** The face size the tiles were last loaded at (AppCatalog.faceW). */
     private var loadedFaceW = 0
 
     /** Another number of apps a row: the faces again at the new size, as the full app's artwork. */
@@ -363,14 +326,78 @@ class HomeActivity : Activity(), HomeView.Host {
     private val connectivity = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             showNetwork()
-            val connected = runCatching {
-                (getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager).activeNetworkInfo?.isConnected == true
-            }.getOrDefault(false)
-            if (!connected) return
-            // What failed before the network was there (issue #1443).
-            if (Wallpapers.dailyFailed) refreshDaily(networkUp = true)
-            Weather.refreshIfStale({ work.execute(it) }, networkUp = true) { handler.post { showWeather() } }
         }
+    }
+
+    private var sdmcBattery = false
+    private var sdmcWidgetObserved = false
+    private var sdmcChargerRegistered = false
+    private var batteryRegistered = false
+    private var lastSdmcPercent = -1
+    private var sdmcCharging = false
+
+    private val sdmcWidgetObserver = object : ContentObserver(handler) {
+        override fun onChange(selfChange: Boolean) {
+            if (!resumed) return
+            refreshSdmcBattery()
+        }
+    }
+
+    private val sdmcCharger = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            when (intent.getStringExtra(SdmcMicrocast.EXTRA_CHARGE_STATUS)) {
+                "1" -> sdmcCharging = true
+                "0" -> sdmcCharging = false
+            }
+            if (!resumed) return
+            updateSdmcPill()
+            refreshSdmcBattery()
+        }
+    }
+
+    private fun refreshSdmcBattery() {
+        if (!resumed) return
+        work.execute {
+            val state = SdmcMicrocast.queryWidget(this)
+            handler.post {
+                if (resumed && !isFinishing) applySdmcWidget(state)
+            }
+        }
+    }
+
+    private fun applySdmcWidget(state: SdmcMicrocast.WidgetState?) {
+        if (state == null) {
+            if (SdmcMicrocast.hasService(this)) {
+                SdmcMicrocast.queryBatteryCapacity(this) { pct ->
+                    if (pct != null && !isFinishing) {
+                        lastSdmcPercent = pct
+                        if (resumed) updateSdmcPill()
+                    }
+                }
+            }
+            return
+        }
+        if (state.charging) {
+            sdmcCharging = true
+            updateSdmcPill()
+            if (SdmcMicrocast.hasService(this)) {
+                SdmcMicrocast.queryBatteryCapacity(this) { pct ->
+                    if (pct != null && !isFinishing) {
+                        lastSdmcPercent = pct
+                        if (resumed) updateSdmcPill()
+                    }
+                }
+            }
+        } else {
+            sdmcCharging = false
+            lastSdmcPercent = state.percent
+            updateSdmcPill()
+        }
+    }
+
+    private fun updateSdmcPill() {
+        home.pill.batteryCharging = sdmcCharging
+        home.pill.battery = lastSdmcPercent
     }
 
     /**
@@ -390,10 +417,9 @@ class HomeActivity : Activity(), HomeView.Host {
         val plugged = (i?.getIntExtra(android.os.BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0
         val unknown = (i?.getIntExtra(android.os.BatteryManager.EXTRA_STATUS, 0) ?: 0) ==
             android.os.BatteryManager.BATTERY_STATUS_UNKNOWN
+        home.pill.batteryCharging = false
         home.pill.battery = if (!present || percent <= 0 || plugged || unknown) -1 else percent
     }
-
-    private val dailyRetry = Runnable { refreshDaily(soon = true) }
 
     private fun showNetwork() {
         work.execute {
@@ -633,7 +659,7 @@ class HomeActivity : Activity(), HomeView.Host {
                 handler.removeCallbacks(bake)
                 handler.postDelayed(bake, 500)
             },
-            onLayout = { home.applySettings(); showWeather(); refaceIfResized() },
+            onLayout = { home.applySettings(); refaceIfResized() },
             onHidden = { whenUnlocked(::openHidden) },
             // Locking needs nothing; unlocking, the PIN where one is set.
             onHomeLock = { on ->
@@ -945,22 +971,15 @@ class HomeActivity : Activity(), HomeView.Host {
         }
         override fun settingsChanged() {
             home.applySettings()
-            showWeather()
             refaceIfResized()
             (panels.lastOrNull() as? Personalize)?.refreshChips()
         }
         override fun kidsCandidates(): List<AppEntry> = kidsCandidates
-        override fun weatherChanged() {
-            showWeather()
-            Weather.refreshIfStale({ work.execute(it) }, force = true) { handler.post { showWeather(); (panels.lastOrNull() as? Personalize)?.refreshChips() } }
-        }
     }
 
     companion object {
         private const val TAG = "AerialLite"
         private const val SCREENSAVER_HOLD_MS = 4 * 60 * 60 * 1000L
-        private const val DAILY_RETRY_MS = 30 * 60 * 1000L
-        private const val WEATHER_TICK_MS = 3 * 60 * 1000L
         private const val HOME_LAYER = 1
         private const val GRID_LAYER = 2
         /** The TVs' settings apps, kept behind the PIN (the full app's SystemProbe.isSettingsApp). */

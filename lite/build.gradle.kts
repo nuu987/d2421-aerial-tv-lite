@@ -73,7 +73,6 @@ kotlin {
 val copyAerials by tasks.registering(Copy::class) {
     from(rootProject.file("app/src/main/assets/aerials.json"))
     from(rootProject.file("app/src/main/res/font/inter.ttf"))
-    from(rootProject.file("app/src/main/assets/cities-cn.tsv"))
     // Per-model corrections, read by DeviceProfile (MitvPanel and Brightness ask it).
     from(rootProject.file("app/src/main/assets/devices.json"))
     // The phone page, the full app's own.
@@ -84,7 +83,6 @@ val sharedSources = layout.buildDirectory.dir("generated/shared")
 val copySources by tasks.registering(Copy::class) {
     from(rootProject.file("app/src/main/java/app/orchard/tv/ui/theme/GlyphPaths.kt"))
     from(rootProject.file("app/src/main/java/app/orchard/tv/apps/TileRecipes.kt"))
-    from(rootProject.file("app/src/main/java/app/orchard/tv/weather/Cities.kt"))
     from(rootProject.file("app/src/main/java/app/orchard/tv/apps/LayoutStore.kt"))
     from(rootProject.file("app/src/main/java/app/orchard/tv/apps/AppNames.kt"))
     from(rootProject.file("app/src/main/java/app/orchard/tv/apps/CustomIcons.kt"))

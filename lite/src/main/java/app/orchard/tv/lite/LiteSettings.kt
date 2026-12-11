@@ -72,7 +72,6 @@ object LiteSettings {
     var photoMinutes = DAY_MINUTES; private set
     const val DAY_MINUTES = 1440
     val PHOTO_MINUTES = listOf(DAY_MINUTES, 60, 15, 5, 1)
-    var showWeather = true; private set
     var screensaverClock = true; private set
     var screensaverCaption = true; private set
     var backStartsScreensaver = true; private set
@@ -106,7 +105,6 @@ object LiteSettings {
         clockHours = ClockHours.of(prefs.getString("clock_hours", null))
         homeLocked = prefs.getBoolean("home_locked", false)
         photoMinutes = prefs.getInt("photo_minutes", DAY_MINUTES).takeIf { it in PHOTO_MINUTES } ?: DAY_MINUTES
-        showWeather = prefs.getBoolean("show_weather", true)
         screensaverClock = prefs.getBoolean("screensaver_clock", true)
         screensaverCaption = prefs.getBoolean("screensaver_caption", true)
         backStartsScreensaver = prefs.getBoolean("back_starts_screensaver", true)
@@ -135,7 +133,6 @@ object LiteSettings {
     fun choosePhotoMinutes(v: Int) { if (v in PHOTO_MINUTES) { photoMinutes = v; put { putInt("photo_minutes", v) } } }
     fun chooseHomeLocked(v: Boolean) { homeLocked = v; put { putBoolean("home_locked", v) } }
     fun chooseClockHours(v: ClockHours) { clockHours = v; put { putString("clock_hours", v.key) } }
-    fun chooseShowWeather(v: Boolean) { showWeather = v; put { putBoolean("show_weather", v) } }
     fun chooseScreensaverClock(v: Boolean) { screensaverClock = v; put { putBoolean("screensaver_clock", v) } }
     fun chooseScreensaverCaption(v: Boolean) { screensaverCaption = v; put { putBoolean("screensaver_caption", v) } }
     fun chooseBackStartsScreensaver(v: Boolean) { backStartsScreensaver = v; put { putBoolean("back_starts_screensaver", v) } }

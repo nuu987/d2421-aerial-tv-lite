@@ -69,7 +69,7 @@ class SaverView(context: Context, mode: ScreensaverMode, private val proxy: Film
     private val tick = object : Runnable {
         override fun run() {
             time.text = timeText(context)
-            clock?.let { it.refresh(); it.weather = Weather.line(context); moveClock() }
+            clock?.let { it.refresh(); moveClock() }
             val now = System.currentTimeMillis()
             // Every two minutes the words wander a little.
             if (!clockOnly && (now / 60_000) % 2 == 0L) drift()
@@ -127,7 +127,7 @@ class SaverView(context: Context, mode: ScreensaverMode, private val proxy: Film
             scaleType = ImageView.ScaleType.FIT_XY
             alpha = 0.75f
         }, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
-        val c = ClockView(context).apply { large = true; refresh(); weather = Weather.line(context) }
+        val c = ClockView(context).apply { large = true; refresh() }
         clock = c
         addView(c, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START))
         moveClock()
@@ -222,7 +222,7 @@ class SaverView(context: Context, mode: ScreensaverMode, private val proxy: Film
                 val f = frames[front] ?: return@post
                 (f.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap?.takeIf { it !== wallpaper }?.recycle()
                 f.setImageBitmap(b)
-                setCaption(if (wp.kind == WallpaperKind.Daily) wp.title else "")
+                setCaption("")
                 val smooth = LiteSettings.full(isHardwareAccelerated)
                 // Over the last picture, under the words.
                 removeView(f)

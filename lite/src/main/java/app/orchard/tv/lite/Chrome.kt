@@ -5,6 +5,7 @@ import android.app.ActivityManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.RectF
 import android.os.Build
 import android.text.format.DateFormat
@@ -42,20 +43,15 @@ fun dateText(millis: Long = System.currentTimeMillis()): String {
     return SimpleDateFormat(pattern, locale).format(Date(millis))
 }
 
-/** The weather beside the clock, once known: its glyph, the temperature, and the rest dimmed. */
-class WeatherLine(val glyph: Glyph, val celsius: Int, val place: String?, val detail: String, val old: String? = null)
-
 /**
- * The full app's clocks (HomeChrome): the small one, the time and the weather in one quiet line
- * level with the status pill; or the large one, as on the lock screen, the date (with the Chinese
- * calendar's in Chinese) over a big time and the weather. Every line is placed by its capitals,
- * as the full app's capBox does, so the gaps are the ones the eye sees.
+ * The full app's clocks (HomeChrome): the small one, the time in one quiet line level with the
+ * status pill; or the large one, as on the lock screen, the date (with the Chinese calendar's in
+ * Chinese) over a big time. Every line is placed by its capitals, as the full app's capBox does,
+ * so the gaps are the ones the eye sees.
  */
 class ClockView(context: Context) : View(context) {
     var large = false
         set(v) { if (field != v) { field = v; requestLayout(); invalidate() } }
-    var weather: WeatherLine? = null
-        set(v) { field = v; requestLayout(); invalidate() }
     /** Lines flush right, for the clock on the right (Personalize). */
     var alignEnd = false
         set(v) { if (field != v) { field = v; requestLayout(); invalidate() } }
@@ -83,27 +79,14 @@ class ClockView(context: Context) : View(context) {
         setMeasuredDimension(w, Ui.pxi(if (large) 200f else 34f))
     }
 
-    private fun smallWeatherText(w: WeatherLine) =
-        listOfNotNull(w.place?.takeIf { it.length <= 12 }, context.getString(R.string.weather_temperature, w.celsius)).joinToString(" ") +
-            w.old?.let { " · $it" }.orEmpty()
+    private fun smallWidth(): Float = Ui.width(time, smallPaint, 0.05f)
 
-    private fun smallWidth(): Float {
-        var x = Ui.width(time, smallPaint, 0.05f)
-        val w = weather ?: return x
-        x += Ui.px(16f) + Ui.pxi(18f) + Ui.px(6f) + smallWeather.measureText(smallWeatherText(w))
-        return x
-    }
-
-    // Large clock (ShelfClock): Type.ClockDate, Type.Clock, Type.ClockDetail; shadow 0.28 black, 2 down, 18 px blur at 1080p.
+    // Large clock (ShelfClock): Type.ClockDate, Type.Clock; shadow 0.28 black, 2 down, 18 px blur at 1080p.
     private val datePaint = Ui.text(19f, 600, display = true).shadow(0x47000000, 9f, 1f)
     private val dateDim = Ui.text(19f, 500, 0xB8FFFFFF.toInt(), display = true).shadow(0x47000000, 9f, 1f)
     private val bigPaint = Ui.text(104f, 700, display = true).shadow(0x47000000, 9f, 1f)
-    private val detailPaint = Ui.text(16f, 600).shadow(0x47000000, 9f, 1f)
-    private val detailDim = Ui.text(16f, 500, 0xB8FFFFFF.toInt()).shadow(0x47000000, 9f, 1f)
-    // Small clock (CornerClock): Type.SmallClock at Title size, 92% white; Type.Headline beside it.
+    // Small clock (CornerClock): Type.SmallClock at Title size, 92% white.
     private val smallPaint = Ui.text(19f, 600, 0xEBFFFFFF.toInt()).shadow(0x80000000.toInt(), 4f, 0f)
-    private val smallWeather = Ui.text(15f, 600, 0xEBFFFFFF.toInt()).shadow(0x80000000.toInt(), 4f, 0f)
-    private val glyphPaint = Paint(Paint.FILTER_BITMAP_FLAG)
 
     private fun Paint.shadow(color: Int, blur: Float, dy: Float) = apply { setShadowLayer(Ui.px(blur), 0f, Ui.px(dy), color) }
 
@@ -130,18 +113,6 @@ class ClockView(context: Context) : View(context) {
         // The time, 16 under the date's baseline to its capitals.
         y += Ui.px(16f + 104f * Ui.CAP_HEIGHT)
         drawTime(c, if (alignEnd) start(Ui.width(time, bigPaint, -0.04f)) + Ui.px(4f) else -Ui.px(4f), y)
-        val w = weather ?: return
-        // The weather, 18 under the time.
-        y += Ui.px(18f + 16f * Ui.CAP_HEIGHT)
-        val g = Ui.pxi(18f)
-        val temp = context.getString(R.string.weather_temperature, w.celsius)
-        val rest = listOfNotNull(w.place?.takeIf { it.length <= 12 }, w.detail.ifEmpty { null }).joinToString(" · ")
-        val restText = if (rest.isNotEmpty()) "  $rest" else ""
-        val x0 = start(g + Ui.px(7f) + detailPaint.measureText(temp) + detailDim.measureText(restText))
-        c.drawBitmap(Glyphs.image(w.glyph, g, Ui.WHITE), x0, y - Ui.px(16f * Ui.CAP_HEIGHT / 2) - g / 2f, glyphPaint)
-        val x = x0 + g + Ui.px(7f)
-        Ui.draw(c, temp, x, y, detailPaint)
-        if (restText.isNotEmpty()) Ui.draw(c, restText, x + detailPaint.measureText(temp), y, detailDim)
     }
 
     /**
@@ -173,12 +144,6 @@ class ClockView(context: Context) : View(context) {
         val h = height.toFloat()
         fun baseline(p: Paint) = h / 2 - (p.descent() + p.ascent()) / 2
         Ui.draw(c, time, 0f, baseline(smallPaint), smallPaint, 0.05f)
-        val w = weather ?: return
-        var x = Ui.width(time, smallPaint, 0.05f) + Ui.px(16f)
-        val g = Ui.pxi(18f)
-        c.drawBitmap(Glyphs.image(w.glyph, g, 0xEBFFFFFF.toInt()), x, (h - g) / 2f, glyphPaint)
-        x += g + Ui.px(6f)
-        Ui.draw(c, smallWeatherText(w), x, baseline(smallWeather), smallWeather)
     }
 }
 
@@ -211,12 +176,20 @@ class StatusPill(context: Context) : View(context) {
      */
     var battery = -1
         set(v) { if (field != v) { field = v; requestLayout(); invalidate() } }
+    var batteryCharging = false
+        set(v) { if (field != v) { field = v; invalidate() } }
 
     private val text = Ui.text(15f, 600)
     private val small = Ui.text(13f, 500)
     private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val boltStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeJoin = Paint.Join.ROUND
+        strokeCap = Paint.Cap.ROUND
+    }
     private val bg = Paint(Paint.ANTI_ALIAS_FLAG)
     private val rect = RectF()
+    private val bolt = Path()
     private val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG)
     private val g = Ui.pxi(17f)
     private val badge = VpnBadge(context, 10f)
@@ -258,7 +231,7 @@ class StatusPill(context: Context) : View(context) {
         canvas.drawBitmap(Glyphs.image(Glyph.Switches, g, fg), x, top, bitmapPaint)
     }
 
-    /** The percent, then an outline filled to the level; red at 20% and under. Its width. */
+    /** The percent, then an outline filled to the level; green with bolt when charging, red at 20% and under. */
     private fun drawBattery(canvas: Canvas, x0: Float, fg: Int): Float {
         small.color = fg
         val label = "$battery%"
@@ -271,9 +244,32 @@ class StatusPill(context: Context) : View(context) {
         bg.color = dim
         rect.set(x + w + Ui.px(0.8f), y + h * 0.32f, x + w + Ui.px(2.5f), y + h * 0.68f); canvas.drawRoundRect(rect, Ui.px(1f), Ui.px(1f), bg)
         val inset = Ui.px(2.2f)
-        bg.color = if (battery <= 20) 0xFFFF453A.toInt() else fg
+        bg.color = when {
+            batteryCharging -> Ui.GREEN
+            battery <= 20 -> Ui.RED
+            else -> fg
+        }
         rect.set(x + inset, y + inset, x + inset + (w - 2 * inset) * battery.coerceIn(0, 100) / 100f, y + h - inset)
         canvas.drawRoundRect(rect, Ui.px(1.5f), Ui.px(1.5f), bg)
+        if (batteryCharging) {
+            val cx = x + w / 2f
+            val cy = y + h / 2f
+            val bw = Ui.px(4.5f)
+            val bh = Ui.px(7.6f)
+            bolt.reset()
+            bolt.moveTo(cx + bw * 0.15f, cy - bh * 0.5f)
+            bolt.lineTo(cx - bw * 0.45f, cy + bh * 0.06f)
+            bolt.lineTo(cx - bw * 0.02f, cy + bh * 0.06f)
+            bolt.lineTo(cx - bw * 0.18f, cy + bh * 0.5f)
+            bolt.lineTo(cx + bw * 0.45f, cy - bh * 0.06f)
+            bolt.lineTo(cx + bw * 0.02f, cy - bh * 0.06f)
+            bolt.close()
+            boltStroke.strokeWidth = Ui.px(1.4f)
+            boltStroke.color = if (focusedLook) Ui.FOCUS else 0xAA000000.toInt()
+            canvas.drawPath(bolt, boltStroke)
+            bg.color = fg
+            canvas.drawPath(bolt, bg)
+        }
         return x + Ui.px(22f) - x0
     }
 }
